@@ -15,6 +15,7 @@ const CATEGORIES: [(SearchKind, &str); 4] = [
 #[derive(Clone, Default)]
 pub struct SearchResults {
     pub query: String,
+    pub top: Option<SearchKind>,
     pub tracks: Arc<Vec<Track>>,
     pub artists: Vec<HomeCard>,
     pub albums: Vec<HomeCard>,
@@ -109,6 +110,9 @@ impl SearchResults {
     }
 
     pub fn replace(&mut self, kind: SearchKind, full: Self) {
+        if self.top == Some(kind) {
+            self.top = None;
+        }
         self.more.retain(|k| *k != kind);
         self.failed.retain(|k| *k != kind);
         match kind {
@@ -183,6 +187,23 @@ impl DeezerClient {
                     .is_err()
             })
             .collect();
+        // The overview features the first item of a category. Verify its ID before promoting it.
+        let top = &root["TOP_RESULT"][0];
+        let candidate = match top["__TYPE__"].as_str() {
+            Some("song") => Some((SearchKind::Tracks, "TRACK", "SNG_ID")),
+            Some("artist") => Some((SearchKind::Artists, "ARTIST", "ART_ID")),
+            Some("album") => Some((SearchKind::Albums, "ALBUM", "ALB_ID")),
+            Some("playlist") => Some((SearchKind::Playlists, "PLAYLIST", "PLAYLIST_ID")),
+            _ => None,
+        };
+        if let Some((kind, key, field)) = candidate
+            && !missing.iter().any(|(k, _)| *k == kind)
+            && let Some(id @ 1..) = val_to_u64(&top[field])
+            && val_to_u64(&root[key]["data"][0][field]) == Some(id)
+        {
+            results.top = Some(kind);
+        }
+        drop(root);
         for pair in missing.chunks(2) {
             ensure!(current(), "Loading cancelled");
             let pages = std::thread::scope(|scope| {

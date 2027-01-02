@@ -99,6 +99,7 @@ These shortcuts apply in the main window, except when typing or using a menu. In
 <summary>Playback tips</summary>
 
 - **Track suggestions:** after two characters and a short pause, Reezer sends the query to Deezer for up to five track matches. Click a suggestion to play it and keep the rest of the queue. Esc dismisses the suggestions.
+- **Track radio:** choose **… → Track radio** on a song, in the queue or in the player. Browse Deezer’s mix before pressing **Listen** to replace the queue. Refresh asks Deezer for another selection.
 - **History:** open **History** in the sidebar to read up to 100 recent tracks from Deezer. Refresh to check for updates. Deezer decides which plays appear here. Reezer keeps no separate listening log.
 - **Queue:** open a track’s `…` menu. **Play next** puts it after the current song. **Add to queue** puts it last, even with shuffle on. Adding to an empty queue leaves playback paused.
 - **Player controls:** open `…` on the right of the bottom bar for shuffle, repeat, EQ and quality. The queue opens over the page. Press Esc to close it. Moving bars mark the current track.

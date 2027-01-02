@@ -26,6 +26,7 @@ pub(crate) enum NavSection {
     SmartTracklist(String, String),
     Radio(String, String),
     ArtistRadio(u64, String, String),
+    TrackRadio(u64, String, String),
     Flow(String, String),
     Search(String, SearchKind),
 }

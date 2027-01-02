@@ -28,12 +28,28 @@ The immediate goal is to let people find a song, queue it, save it to a playlist
 - [x] **Mini player.** Control the same playback session from a compact window. Keep secondary controls in the bottom bar’s `…` menu.
 - [x] **Search suggestions.** Show Deezer track matches while typing and play a selection with the keyboard.
 - [x] **Listening history.** Read recent tracks from Deezer on demand.
+- [x] **Track radio.** Open a Deezer mix from a track or the player and preview its contents before changing the queue.
+- [x] **Deezer API review.** Reuse the search ranking and playback tokens from album and artist lists. See the [method inventory and verification notes](DEEZER_API.md).
 - [ ] Check the history response with a signed-in account, including repeated tracks.
 
 | Priority | First usable result |
 | --- | --- |
 | Desktop integration | Add tray controls, then optional Last.fm and Discord integrations with explicit opt-in. |
 | Distribution | Simplify installation, add a release check and provide English and Russian UI translations. |
+
+### Playback indicator measurements — 2027-01-02
+
+The playing bars now share an animation clock and draw at up to 12 fps (previously 24). Two paired runs compared `69eca56` with this change in release builds. The Linux fixture used Xvfb, Mesa software rendering, a 1360×860 window, 100 synthetic tracks and a fixed playback position. Each CPU sample spans four seconds; 100% is one CPU core.
+
+| Metric | Before | After |
+| --- | --- | --- |
+| First window mapped | 228–269 ms | 234–250 ms |
+| Visible indicator, process CPU | 176–182% | 91% |
+| Paused, process CPU | 1% | 1% |
+| Window unmapped, process CPU | 0.2–0.5% | 0.2–0.5% |
+| Visible window, resident memory | 222 MiB | 223 MiB |
+
+These measurements isolate the UI. Hardware rendering, audio decoding, network activity and long listening sessions still need separate measurements.
 
 ## Checks for every milestone
 

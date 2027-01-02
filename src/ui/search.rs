@@ -23,6 +23,9 @@ const TABS: [(SearchKind, &str); 5] = [
 ];
 
 fn best_match(results: &SearchResults) -> Option<SearchKind> {
+    if results.top.is_some() {
+        return results.top;
+    }
     let query = results.query.to_lowercase();
     [Artists, Tracks, Albums, Playlists]
         .into_iter()

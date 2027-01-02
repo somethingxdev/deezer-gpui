@@ -124,6 +124,12 @@ impl DeezerApp {
                 cover = key;
                 ("Artist Radio", title.as_str())
             }
+            NavSection::TrackRadio(_, title, key) => {
+                if !key.is_empty() {
+                    cover = key;
+                }
+                ("Track Radio", title.as_str())
+            }
             NavSection::Flow(_, title) => ("Personal Mix", title.as_str()),
             _ => unreachable!(),
         };

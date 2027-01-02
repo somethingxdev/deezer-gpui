@@ -400,6 +400,7 @@ fn fetch_page(
         NavSection::SmartTracklist(id, _) => client.get_smart_tracklist_tracks(id),
         NavSection::Radio(id, _) => client.get_radio_tracks(id),
         NavSection::ArtistRadio(id, ..) => client.artist_radio(*id),
+        NavSection::TrackRadio(id, ..) => client.track_radio(*id),
         NavSection::Flow(cfg, _) => client.get_flow_tracks(cfg),
         NavSection::Home | NavSection::Playlists => unreachable!("handled in load_section"),
     }?;

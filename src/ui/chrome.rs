@@ -389,6 +389,7 @@ impl DeezerApp {
             self.library.active_section,
             NavSection::Playlists
                 | NavSection::History
+                | NavSection::TrackRadio(..)
                 | NavSection::Channel(..)
                 | NavSection::Loved
                 | NavSection::Albums

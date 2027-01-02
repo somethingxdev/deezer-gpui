@@ -55,6 +55,84 @@ fn songs(ids: &[u64]) -> (&'static str, Value) {
 }
 
 #[test]
+fn track_radio_keeps_the_mix_in_order_and_rejects_empty_or_invalid_results() {
+    let response = |rows| ("song.getSearchTrackMix", json!({"results":{"data":rows}}));
+    let client = mock_client(vec![
+        response(json!([{"SNG_ID":7},{"SNG_ID":8},{"SNG_ID":2}])),
+        response(json!([])),
+        response(json!([{"SNG_ID":7}])),
+        response(json!([{"SNG_ID":7},{}])),
+    ]);
+    assert!(client.track_radio(0).is_err());
+    let mix = client.track_radio(7).unwrap();
+    assert_eq!(
+        mix.iter().map(|t| &*t.id).collect::<Vec<_>>(),
+        ["7", "8", "2"]
+    );
+    for _ in 0..3 {
+        assert!(client.track_radio(7).is_err());
+    }
+}
+
+#[test]
+fn album_and_artist_tracks_reuse_gateway_tokens_and_keep_rest_fallbacks() {
+    let track = json!({"SNG_ID":7, "ALB_ID":4, "TRACK_TOKEN":"test"});
+    let page = json!({"results":{"data":[track],"total":1}});
+    let rest = json!({"data":[{"id":8,"title":"Other"}]});
+    let client = mock_client(vec![
+        ("song.getListByAlbum", page.clone()),
+        (
+            "media.deezer.com",
+            json!({"data":[{"media":[{
+                "format":"MP3_320","sources":[{"url":"https://example.invalid/test"}]
+            }]}]}),
+        ),
+        ("artist.getTopTrack", page.clone()),
+        ("song.getListByAlbum", page),
+        ("album/5/tracks", rest.clone()),
+        ("artist.getTopTrack", json!({"results":{"data":[]}})),
+        ("artist/2/top", rest),
+    ]);
+    assert!(client.get_album_tracks(4, "", "", || false).is_err());
+    let tracks = client.get_album_tracks(4, "", "", || true).unwrap();
+    assert_eq!(tracks[0].track_token, "test");
+    client.get_stream_url(&tracks[0], false).unwrap();
+    assert_eq!(
+        client.get_artist_top_tracks(2).unwrap()[0].track_token,
+        "test"
+    );
+    let fallback = client.get_album_tracks(5, "Title", "abc", || true).unwrap();
+    assert_eq!(fallback[0].album_id, Some(5));
+    assert_eq!(fallback[0].id, "8");
+    assert_eq!(client.get_artist_top_tracks(2).unwrap()[0].id, "8");
+}
+
+#[test]
+fn search_features_only_the_top_result_deezer_returned() {
+    let search = |id| {
+        (
+            "deezer.pageSearch",
+            json!({"results":{
+                "TOP_RESULT":[{"__TYPE__":"album","ALB_ID":id,"ART_ID":1}],
+                "TRACK":{"data":[{"SNG_ID":7,"SNG_TITLE":"RAM"}]},
+                "ARTIST":{"data":[{"ART_ID":1,"ART_NAME":"RAM"}]},
+                "ALBUM":{"data":[{"ALB_ID":"9","ALB_TITLE":"Random Access Memories"}]},
+                "PLAYLIST":{"data":[]}
+            }}),
+        )
+    };
+    let client = mock_client(vec![search(9), search(8)]);
+    let mut results = client.search("RAM", SearchKind::All, || true).unwrap();
+    assert_eq!(results.top, Some(SearchKind::Albums));
+    results.replace(SearchKind::Albums, SearchResults::default());
+    assert_eq!(results.top, None);
+    assert_eq!(
+        client.search("RAM", SearchKind::All, || true).unwrap().top,
+        None
+    );
+}
+
+#[test]
 fn suggestions_keep_deezer_order_and_ignore_invalid_or_duplicate_tracks() {
     let client = mock_client(vec![
         (
@@ -597,6 +675,10 @@ fn test_gw_error_parsing_array_vs_object() {
     });
     let err = extract_gw_results(err_resp).unwrap_err();
     assert!(err.to_string().contains("VALID_TOKEN_REQUIRED"));
+    let generic =
+        extract_gw_results(json!({"error":{"GATEWAY_ERROR":"Undefined or invalid output"}}))
+            .unwrap_err();
+    assert!(!generic.to_string().contains("VALID_TOKEN_REQUIRED"));
     assert!(extract_gw_results(json!({"error": ["failed"], "results": {}})).is_err());
     assert!(extract_gw_results(json!({"error": []})).is_err());
 }
@@ -739,9 +821,7 @@ fn explore_preserves_channel_art_and_rejects_unrelated_targets() {
     assert!(parsers::parse_channel(&json!({"sections":[]})).is_err());
 }
 
-#[test]
-#[ignore = "requires internet access; uses a guest session unless DEEZER_ARL is set"]
-fn live_deezer_channels() {
+fn live_client() -> DeezerClient {
     let client = DeezerClient::new().unwrap();
     if let Ok(arl) = std::env::var("DEEZER_ARL")
         && !arl.trim().is_empty()
@@ -762,6 +842,40 @@ fn live_deezer_channels() {
             license_token: String::new(),
         });
     }
+    client
+}
+
+#[test]
+#[ignore = "requires internet access; uses a guest session unless DEEZER_ARL is set"]
+fn live_deezer_mix_and_catalog() {
+    let client = live_client();
+    let mix = client.track_radio(3135556).unwrap();
+    assert_eq!(mix[0].id, "3135556");
+    let album = client
+        .get_album_tracks(302127, "Discovery", "", || true)
+        .unwrap();
+    assert!(
+        album
+            .iter()
+            .any(|t| t.id == "3135556" && !t.track_token.is_empty())
+    );
+    assert!(
+        client
+            .get_artist_top_tracks(27)
+            .unwrap()
+            .iter()
+            .any(|t| !t.track_token.is_empty())
+    );
+    let search = client
+        .search("Daft Punk", SearchKind::All, || true)
+        .unwrap();
+    assert_eq!(search.top, Some(SearchKind::Artists));
+}
+
+#[test]
+#[ignore = "requires internet access; uses a guest session unless DEEZER_ARL is set"]
+fn live_deezer_channels() {
+    let client = live_client();
     let explore = client.get_channel("channels/explore/explore-tab").unwrap();
     assert!(
         explore

@@ -491,6 +491,23 @@ impl DeezerClient {
         cover: &str,
         current: impl Fn() -> bool,
     ) -> Result<Vec<Track>> {
+        ensure!(id != 0, "Invalid album ID");
+        // The gateway includes playback tokens, avoiding a song.getData call per track.
+        if self.session.read().is_ok_and(|session| session.is_some())
+            && let Ok(tracks) = track_pages(
+                &current,
+                |start, limit| {
+                    self.gw_call(
+                        "song.getListByAlbum",
+                        json!({"alb_id":id.to_string(), "start":start, "nb":limit}),
+                    )
+                },
+                |row| parse_gw_song(row).filter(|track| track.album_id == Some(id)),
+            )
+            && !tracks.is_empty()
+        {
+            return Ok(tracks);
+        }
         let url = format!("https://api.deezer.com/album/{id}/tracks");
         track_pages(
             current,
@@ -560,7 +577,34 @@ impl DeezerClient {
         parse_results(&res, parse_gw_song)
     }
 
+    pub fn track_radio(&self, id: u64) -> Result<Vec<Track>> {
+        ensure!(id != 0, "Invalid track ID");
+        let seed = id.to_string();
+        let page = self
+            .gw_call(
+                "song.getSearchTrackMix",
+                json!({"sng_id":seed, "start_with_input_track":true}),
+            )
+            .context("Couldn’t load track radio from Deezer.")?;
+        let tracks = parse_results(&page, parse_gw_song)?;
+        ensure!(
+            tracks.iter().any(|t| t.id != seed),
+            "Deezer has no radio recommendations for this track."
+        );
+        Ok(tracks)
+    }
+
     fn get_artist_top_tracks(&self, artist_id: u64) -> Result<Vec<Track>> {
+        if self.session.read().is_ok_and(|session| session.is_some())
+            && let Ok(page) = self.gw_call(
+                "artist.getTopTrack",
+                json!({"art_id":artist_id.to_string(), "nb":artist::MAX_TOP}),
+            )
+            && let Ok(tracks) = parse_results(&page, parse_gw_song)
+            && !tracks.is_empty()
+        {
+            return Ok(tracks);
+        }
         let url = format!(
             "https://api.deezer.com/artist/{artist_id}/top?limit={}",
             artist::MAX_TOP

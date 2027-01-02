@@ -214,7 +214,11 @@ impl DeezerApp {
                                 Self::open_mini,
                             ));
                     }
-                    if compact && let Ok(id @ 1..) = track.id.parse::<u64>() {
+                    let track_id = track.id.parse::<u64>().ok().filter(|id| *id != 0);
+                    if let Some(id) = track_id {
+                        menu = menu.item(Self::track_radio_item(owner.clone(), id, track));
+                    }
+                    if compact && let Some(id) = track_id {
                         let track = track.clone();
                         let owner = owner.clone();
                         menu = menu.item(

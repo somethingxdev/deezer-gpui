@@ -798,8 +798,6 @@ pub(super) fn render_round_avatar(cover: Cover, name: &str, size_px: f32) -> imp
         .child(avatar.when_some(cover.path, |a, p| a.src(p)))
 }
 
-/// Renders square cover artwork with matching rounding on both container and `img`
-/// (GPUI's `overflow_hidden` clips rectangularly, so `img` must carry its own `rounded`).
 fn playing_bars(color: Hsla, cx: &App) -> AnyElement {
     let bars = h_flex().h(px(20.)).items_end().gap(px(2.));
     let draw = move |row: Div, phase: f32| {
@@ -818,8 +816,8 @@ fn playing_bars(color: Hsla, cx: &App) -> AnyElement {
     bars.with_animation(
         "playing-bars",
         Animation::new(Duration::from_secs(2))
-            .repeat()
-            .with_max_fps(24.),
+            .repeat_synced()
+            .with_max_fps(12.),
         draw,
     )
     .into_any_element()
@@ -847,6 +845,7 @@ pub(super) fn render_track_cover(
     })
 }
 
+/// GPUI clips rectangularly, so the image and its container need the same rounding.
 pub(super) fn render_cover_art(cover: Cover, size_px: f32, radius_px: f32, cx: &App) -> Div {
     let theme = cx.theme();
     let has_img = cover.path.is_some();

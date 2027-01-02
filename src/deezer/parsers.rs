@@ -98,10 +98,7 @@ pub fn extract_gw_results(mut root: Value) -> Result<Value> {
         Value::Null => {}
         Value::Array(errors) if errors.is_empty() => {}
         Value::Object(errors) if errors.is_empty() => {}
-        Value::Object(errors)
-            if errors.contains_key("VALID_TOKEN_REQUIRED")
-                || errors.contains_key("GATEWAY_ERROR") =>
-        {
+        Value::Object(errors) if errors.contains_key("VALID_TOKEN_REQUIRED") => {
             bail!("Deezer: VALID_TOKEN_REQUIRED")
         }
         Value::Object(errors) if errors.contains_key("ERROR_DATA_EXISTS") => {

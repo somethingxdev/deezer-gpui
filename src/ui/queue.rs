@@ -270,6 +270,29 @@ impl DeezerApp {
         self.sync_media_controls();
     }
 
+    pub(super) fn track_radio_item(
+        owner: WeakEntity<Self>,
+        id: u64,
+        track: &Track,
+    ) -> PopupMenuItem {
+        let radio = NavSection::TrackRadio(
+            id,
+            format!("{} · {}", track.title, track.artist),
+            track.cover_id.clone(),
+        );
+        PopupMenuItem::new("Track radio")
+            .icon(LucideIcon::Radio)
+            .on_click(move |_, window, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    if this.queue_open {
+                        this.toggle_queue(window, cx);
+                    }
+                    this.navigate_to(radio.clone());
+                    cx.notify();
+                });
+            })
+    }
+
     pub(super) fn track_actions(
         &self,
         track: Track,
@@ -369,6 +392,7 @@ impl DeezerApp {
                     }
                 }
                 if let Some(id) = track_id {
+                    menu = menu.item(Self::track_radio_item(owner.clone(), id, &track));
                     let owner = owner.clone();
                     let track = track.clone();
                     menu = menu.item(PopupMenuItem::new("Add to playlist…").disabled(busy).on_click(move |_, window, cx| {
