@@ -3,60 +3,122 @@
 # Reezer
 
 [![CI](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml/badge.svg)](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml)
-[Скачать](https://github.com/somethingxdev/Reezer/releases) · [Сборка](#сборка) · [Управление](#управление) · [Сообщить об ошибке](https://github.com/somethingxdev/Reezer/issues) · [MIT](LICENSE)
+[Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [По-русски](README.ru.md)
 
-**Reezer** — неофициальный настольный плеер Deezer для Linux и Windows, написанный на Rust с интерфейсом на GPUI. Проект не связан с Deezer. Для прослушивания нужен аккаунт Deezer. Доступность треков и качество звука зависят от региона и подписки.
+**Reezer is an independent, open-source desktop player for Deezer on Linux and Windows.** Sign in with your Deezer account to listen to Flow, browse your library and pick up an album where you left off.
 
-- Слушайте Flow, ищите музыку и управляйте избранным.
-- Настраивайте очередь и продолжайте с сохранённой позиции после перезапуска.
-- Слушайте MP3 и FLAC без пауз между треками, сравнивайте два профиля 10-полосного эквалайзера.
-- Следите за текстом и нажимайте на синхронизированные строки для перемотки.
+I built Reezer in Rust with a native [GPUI](https://www.gpui.rs/) interface. You can listen to a live album without gaps between tracks, compare two EQ settings as you listen, and control playback from your desktop.
 
-## Установка
+## What you can do
 
-На [странице релизов](https://github.com/somethingxdev/Reezer/releases) выберите архив для своей системы (x86-64). До первого релиза доступна [сборка из исходников](#сборка).
+- **Discover music.** Start Flow, explore mixes by mood or genre, or follow a track credit to an artist’s discography.
+- **Manage your library.** Search tracks, artists, albums and playlists. Changes to Favorites sync with Deezer. Reordering the local queue leaves the original playlist untouched.
+- **Listen across sessions.** Queue a track to play next, shuffle without losing the current track, and restore your queue and playback position on the next launch.
+- **Fine-tune the sound.** Play MP3 or FLAC when available. Adjust ten EQ bands, compare A/B profiles and use automatic headroom to reduce the risk of clipping.
+- **Follow the lyrics.** When Deezer provides timed lyrics, click a line to jump to that point in the song.
+- **Use desktop controls.** Reezer supports media keys through MPRIS on Linux and System Media Transport Controls on Windows.
 
-**Windows 10/11** — распакуйте `Reezer-windows-x86_64.zip` и запустите `reezer.exe`. Для окна входа нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+## Deezer accounts and access
 
-**Ubuntu 24.04 / Linux Mint 22** — скачайте `Reezer-linux-x86_64.tar.gz` и выполните в папке загрузки:
+Reezer is an unofficial community project, developed independently of Deezer. For help with the player, please contact the [project on GitHub](https://github.com/somethingxdev/Reezer/issues).
+
+**You need your own Deezer account and an internet connection.** Reezer does not unlock paid features or provide a way to change your region. Your plan, location and the rights available for each track determine what Deezer can stream to you. Selecting FLAC sets a preference; it cannot grant access to lossless audio.
+
+Reezer requests playback from Deezer using your signed-in session. If Deezer does not return a full stream, the player tries Deezer’s 30-second preview. If neither is available, playback stops with an error. There is no offline library or audio export feature.
+
+For transparency, Reezer uses public and undocumented Deezer web endpoints. It decrypts and buffers incoming audio locally for playback. Changes to Deezer’s services can affect sign-in or playback. Please review [Deezer’s terms of use](https://www.deezer.com/legal/cgu) before using a third-party client.
+
+## Install
+
+Choose the **x86-64** archive for your system from [GitHub Releases](https://github.com/somethingxdev/Reezer/releases). If a build is unavailable, you can [build from source](#build-from-source).
+
+### Linux
+
+On Ubuntu 24.04 or Linux Mint 22, open a terminal in the folder containing `Reezer-linux-x86_64.tar.gz`:
 
 ```sh
 sudo apt install libwebkit2gtk-4.1-0 libasound2t64 libxkbcommon-x11-0 libssl3t64 libvulkan1
-tar -xzf Reezer-linux-x86_64.tar.gz reezer
+tar -xzf Reezer-linux-x86_64.tar.gz
 ./reezer
 ```
 
-Для проверки архива скачайте `SHA256SUMS` из того же релиза. Сравните значение для своего файла с выводом `sha256sum Reezer-linux-x86_64.tar.gz` на Linux или `Get-FileHash .\Reezer-windows-x86_64.zip` в PowerShell.
+Reezer runs on Wayland and X11. To remember your sign-in, unlock your desktop keyring, such as GNOME Keyring. Media keys require a session D-Bus.
 
-При первом запуске [войдите в Deezer](#вход). Никому не передавайте ARL: это ключ доступа к аккаунту.
+### Windows
 
-## Сборка
+On Windows 10 or 11, extract `Reezer-windows-x86_64.zip` and run `reezer.exe`. The sign-in window requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-Установите [rustup](https://rustup.rs/). Версия Rust указана в `rust-toolchain.toml`.
+<details>
+<summary>Verify a download</summary>
 
-**Linux Mint / Ubuntu 24.04 и новее** (Wayland или X11):
+Download `SHA256SUMS` from the same release. Compare the entry for your archive with the output of `sha256sum Reezer-linux-x86_64.tar.gz` on Linux or `Get-FileHash .\Reezer-windows-x86_64.zip` in PowerShell.
+
+</details>
+
+## Sign in and protect your account
+
+Select **Sign in with Deezer**. A private window opens Deezer’s sign-in page. If your sign-in provider rejects the embedded browser, close the window and select **Open Deezer in browser**. Reezer cannot import a browser session automatically. The alternative **Sign in with token** option accepts your own Deezer session cookie (ARL).
+
+> **Treat your ARL like a password.** Anyone with it may be able to access your account. Never share it in a Reddit post, screenshot, log or issue report.
+
+Reezer uses the system credential store to remember your session. On sign-out, it disables automatic sign-in and requests deletion of the saved credential. If the keyring is unavailable, the credential may remain there. Keep `autologin.json` in place: older installations without this file check the keyring at startup. If sign-out shows a warning, let it finish before closing the app.
+
+Preferences, cached artwork, library pages, logs and any saved queue remain on your device after sign-out. The original directory name is retained for compatibility:
+
+- Linux: `$XDG_DATA_HOME/deezer-gpui` (usually `~/.local/share/deezer-gpui`)
+- Windows: `%LOCALAPPDATA%\deezer-gpui`
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| Space | Play, pause or retry after a playback error |
+| Ctrl+← / Ctrl+→ | Previous or next track. After four seconds, Ctrl+← restarts the current track. |
+| Ctrl+F | Focus search, then press Enter to search |
+| Ctrl+L / Esc | Toggle lyrics / return to the library |
+| Ctrl+E | Open the equalizer |
+| Ctrl+M | Mute or restore volume |
+| Ctrl+S | Toggle shuffle |
+| Ctrl+R | Cycle through repeat off, queue and track |
+
+Shortcuts apply while the player has focus, except when typing or using a menu.
+
+<details>
+<summary>Playback tips</summary>
+
+- **Queue:** choose **Play next** from a track’s `…` menu. The queue opens paused after a restart. You can disable queue restoration in settings. Volume, quality and EQ profiles are saved separately for each account.
+- **Quality:** the format indicator shows your preference before playback and the actual stream format once loaded. A quality change applies to the next stream request, so a preloaded track may keep the previous format.
+- **Equalizer:** click a frequency to adjust its center and bandwidth. A higher Q narrows the band. Turn off **Auto headroom** to adjust **Preamp** manually. Use **Copy A to B** to compare a new setting with the original.
+- **Lyrics:** scrolling pauses automatic tracking. Choose **Back to current line** to resume. Reezer requests lyrics when you open the view and does not save them to disk.
+
+</details>
+
+## Build from source
+
+Install [rustup](https://rustup.rs/). The [toolchain file](rust-toolchain.toml) pins Rust, rustfmt and Clippy.
+
+**Ubuntu 24.04 / Linux Mint 22**
 
 ```sh
-sudo apt-get update
-sudo apt-get install build-essential pkg-config cmake libasound2-dev libdbus-1-dev \
+sudo apt update
+sudo apt install build-essential pkg-config cmake libasound2-dev libdbus-1-dev \
   libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libfontconfig-dev \
   libwayland-dev libxcb1-dev libxkbcommon-x11-dev
 ```
 
-Для сохранения входа нужно разблокированное системное хранилище секретов, например GNOME Keyring.
+**Windows 10/11 x64:** install Visual Studio Build Tools with **Desktop development with C++**, the Windows SDK and WebView2. Use the MSVC Rust toolchain.
 
-**Windows 10/11 x64:** установите Visual Studio Build Tools с компонентом «Разработка классических приложений на C++», Windows SDK и актуальный [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (версия 102 или новее для приватного входа). Используйте Rust MSVC.
-
-Из корня проекта на обеих системах:
+From the repository root on either platform:
 
 ```sh
 rustup toolchain install
-cargo run --locked
+cargo build --release --locked
 ```
 
-Для оптимизированной сборки: `cargo build --release --locked`. Результат — `target/release/reezer` или `target/release/reezer.exe`.
+Run `target/release/reezer` on Linux or `target\release\reezer.exe` on Windows.
 
-## Проверки без аккаунта
+<details>
+<summary>Run checks without a Deezer account</summary>
 
 ```sh
 cargo fmt --all -- --check
@@ -66,67 +128,16 @@ cargo run --locked -- --smoke-test
 cargo run --locked -- --webview-login --smoke-test
 ```
 
-Последние две команды требуют графической сессии. Первая открывает главное окно и выводит `SMOKE_TEST_OK`. Вторая выводит `WEBVIEW_SMOKE_TEST_OK` после загрузки `about:blank` в WebView. На Linux для проверки обоих режимов задайте `GDK_BACKEND=wayland` или `GDK_BACKEND=x11` перед второй командой в соответствующей сессии.
+The last two commands require a graphical session. They check the main window (`SMOKE_TEST_OK`) and load `about:blank` in the sign-in WebView (`WEBVIEW_SMOKE_TEST_OK`).
 
-## Вход
+</details>
 
-Клиент открывает приватное окно Deezer. Для Apple, Google и Facebook разрешены отдельные окна входа. Если сервис отклоняет встроенный браузер или проверка зависла, закройте окно входа и нажмите «Открыть Deezer в браузере». Сессия системного браузера не переносится автоматически: для этого варианта нужен ручной вход по ARL в клиенте.
+## Feedback
 
-## Поиск и каталог
+I’d especially like to hear from Linux listeners and the Deezer engineering team. If you know of a supported way to integrate desktop playback or see something Reezer should handle differently, please [open an issue](https://github.com/somethingxdev/Reezer/issues).
 
-- **Поиск:** нажмите `Ctrl+F`, введите запрос и нажмите `Enter`. На вкладке «Всё» собраны треки, исполнители, альбомы и плейлисты. Для просмотра всей доступной выдачи откройте нужную вкладку и нажмите «Загрузить все». Знак `+` рядом с числом результатов означает, что есть ещё страницы. Если одна категория недоступна, остальные результаты сохраняются.
-- **Исполнитель:** нажмите имя в строке трека или портрет в поиске. На странице доступны популярные треки, последний релиз, дискография с фильтрами и сортировкой, похожие артисты, плейлисты и радио. На вкладке «Об артисте» собраны биография, жанры и ссылки. Состав разделов и язык биографии зависят от данных Deezer.
-- **Альбомы и плейлисты:** кнопка «Подробнее» открывает описание, сведения об авторе, участниках, лейбле и датах. Список треков можно слушать, пока загружаются эти сведения.
-- **Трек:** откройте `…` → «О треке», чтобы увидеть участников записи, дату выхода, диск, номер трека, темп и ISRC. Нажмите имя участника для перехода на его страницу.
+For bugs, include your Reezer version, OS, steps to reproduce and what you expected. On Linux, mention your desktop environment and whether you use Wayland or X11. Remove account details and session data before posting.
 
-## Управление
+## License
 
-| Клавиши | Действие |
-|---|---|
-| Пробел | Воспроизведение или пауза. После ошибки — повторить загрузку. |
-| Ctrl+← / Ctrl+→ | Предыдущий / следующий трек. После первых четырёх секунд Ctrl+← возвращает к началу текущего трека. |
-| Ctrl+F | Перейти в поиск. Для запуска поиска нажмите Enter. |
-| Ctrl+L / Esc | Открыть или скрыть текст трека / вернуться из текста в библиотеку. |
-| Ctrl+E | Открыть эквалайзер. |
-| Ctrl+M | Выключить звук или вернуть прежнюю громкость. |
-| Ctrl+S | Перемешать очередь или вернуть исходный порядок. |
-| Ctrl+R | Переключить повтор: выключен → вся очередь → один трек → выключен. |
-
-Сочетания действуют в окне приложения. При вводе текста и в открытом меню они отключены. Список клавиш есть и в «Настройках» в верхней панели.
-
-Для системных медиаклавиш на Linux нужен сеансовый D-Bus (MPRIS). Если он недоступен при запуске, плеером по-прежнему можно управлять из окна приложения.
-
-### Текст трека
-
-Нажмите микрофон рядом с очередью. Если у Deezer есть разметка по времени, текущая строка подсвечивается, а нажатие на строку перематывает трек. Прокрутка вручную приостанавливает автопрокрутку до нажатия «Back to current line» или выбора строки. Текст без разметки можно листать вручную. Клиент запрашивает текст по ID трека только при открытом режиме и не сохраняет его на диск.
-
-### Эквалайзер
-
-Нажмите `Ctrl+E` или значок ползунков рядом с очередью. Выберите пресет или настройте 10 полос с шагом 0,5 дБ. Нажмите частоту под ползунком, чтобы уточнить её и изменить ширину полосы: чем выше Q, тем уже полоса. График показывает суммарное усиление полос до предусилителя.
-
-**Auto headroom** автоматически снижает уровень с учётом перекрытия полос. Отключите его для ручной регулировки **Preamp**. Чтобы сравнить два варианта, нажмите **Copy A to B**, перейдите в **B**, измените настройки и переключайтесь между **A** и **B**. Выключатель позволяет услышать исходный звук. Оба профиля сохраняются для аккаунта при штатном закрытии или выходе, в том числе при отключённом сохранении очереди.
-
-### Очередь
-
-- Откройте **«Действия с треком»** (`…`) в списке и выберите **«Играть следующим»**. В пустой очереди воспроизведение начнётся сразу. Если включён повтор одного трека, эта команда его отключит.
-- Кнопка **«Очередь воспроизведения»** в плеере открывает список. Нажмите строку для перехода к треку. В меню строки можно переместить её выше или ниже либо удалить. Эти действия меняют только местную очередь.
-- При перемешивании текущий трек остаётся выбранным, даже если встречается несколько раз. Повтор одного трека действует при автоматическом переходе; вручную можно выбрать следующий. Flow пополняется при выключенном повторе.
-- По умолчанию клиент сохраняет очередь и позицию при закрытии окна или выходе из аккаунта. При следующем входе очередь откроется на паузе. Если выключить сохранение в настройках, при следующем штатном закрытии или выходе список и позиция будут убраны из `player.json`. Громкость, качество, режимы перемешивания и повтора сохраняются отдельно для каждого аккаунта.
-
-### Качество и библиотека
-
-Индикатор плеера показывает формат текущего потока, а до загрузки — предпочтение. На аккаунтах с доступом к FLAC его можно переключить в настройках или нажатием на индикатор. Выбор действует со следующей загрузки; уже подготовленный трек сохранит прежний формат.
-
-Добавлять и убирать треки, альбомы, плейлисты и исполнителей из избранного можно прямо в клиенте (кнопкой с сердечком или через меню `…` у строки трека). Для синхронизации внешних изменений на сайте нажмите **«Обновить библиотеку»** в верхней панели.
-
-## Данные
-
-ARL даёт доступ к аккаунту. Не публикуйте его в логах, скриншотах или отчётах об ошибках. Клиент хранит ARL в системном хранилище секретов. При выходе он отключает автовход через `autologin.json` и запрашивает удаление ARL. Если хранилище недоступно, запись может остаться в нём. Сохраните `autologin.json` до следующего успешного входа: без этого файла клиент проверяет хранилище для совместимости со старыми версиями.
-
-Если клиент не смог записать `autologin.json`, дождитесь удаления сессии. Повторное закрытие окна после предупреждения может оставить автовход включённым.
-
-Кэш, очередь, позиция и журналы остаются локально после выхода: `$XDG_DATA_HOME/deezer-gpui` (обычно `~/.local/share/deezer-gpui`) на Linux и `%LOCALAPPDATA%\deezer-gpui` на Windows. Имя каталога сохранено для совместимости с предыдущими сборками.
-
-## Лицензия
-
-Код Reezer распространяется по [лицензии MIT](LICENSE). Название и логотип Deezer принадлежат их правообладателю.
+Reezer’s source code is available under the [MIT License](LICENSE). The Deezer name and logo belong to their respective owners. The license does not grant rights to music, artwork or lyrics.
