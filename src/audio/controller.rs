@@ -2,7 +2,7 @@ use crate::audio::engine::{AudioEngine, OutputOpener, create_output_and_ringbuf}
 use crate::audio::equalizer::Profile;
 use crate::audio::worker::{PlayRequest, PreparedPlayback};
 use crate::audio::{GaplessAdvance, TrackEndReason};
-use crate::deezer::{StreamInfo, Track};
+use crate::deezer::{DeezerClient, StreamInfo, Track};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -108,14 +108,16 @@ impl AudioController {
         play_id: u64,
         track: Arc<Track>,
         stream: StreamInfo,
-        agent: ureq::Agent,
+        client: Arc<DeezerClient>,
+        prefer_flac: bool,
     ) {
         self.send_cmd(AudioCmd::Prepare(Box::new(PlayRequest {
             for_play_id,
             play_id,
             track,
             stream,
-            agent,
+            client,
+            prefer_flac,
         })));
     }
 

@@ -22,6 +22,8 @@ pub struct Track {
     #[serde(skip)]
     pub track_token: String,
     #[serde(skip)]
+    pub fallback_id: Option<u64>,
+    #[serde(skip)]
     pub preview_url: Option<String>,
 }
 
@@ -267,7 +269,8 @@ pub struct UserSession {
 
 #[derive(Clone, Debug)]
 pub struct StreamInfo {
-    pub url: String,
-    pub format: String,
-    pub encrypted: bool,
+    pub sources: Vec<(String, String)>,
+    pub fallback_id: Option<u64>,
+    // The stream may belong to a different edition than the queue entry.
+    pub encrypted_track_id: Option<String>,
 }

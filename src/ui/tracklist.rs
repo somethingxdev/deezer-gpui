@@ -759,6 +759,7 @@ mod tests {
             added_at: Default::default(),
             rank: 0,
             track_token: String::new(),
+            fallback_id: None,
             preview_url: None,
         };
         let tracks = vec![

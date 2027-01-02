@@ -1,7 +1,7 @@
 use crate::audio::controller::AudioCmd;
 use crate::audio::decoder::{ReadStatus, SymphoniaTrackDecoder, TrackEndReason};
 use crate::crypto::{ProgressiveInner, pump_stream};
-use crate::deezer::{StreamInfo, Track};
+use crate::deezer::{DeezerClient, StreamInfo, Track};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -51,7 +51,8 @@ pub(super) struct PlayRequest {
     pub(super) play_id: u64,
     pub(super) track: Arc<Track>,
     pub(super) stream: StreamInfo,
-    pub(super) agent: ureq::Agent,
+    pub(super) client: Arc<DeezerClient>,
+    pub(super) prefer_flac: bool,
 }
 
 pub(super) struct PreparedPlayback {
@@ -230,50 +231,104 @@ pub(super) fn prepare_stream_worker(
     let play_id = req.play_id;
     let is_preload = req.for_play_id.is_some();
     let started = Instant::now();
-    let fail = |msg: String| {
-        if !is_preload && !cancel.is_cancelled() {
-            let _ = tx.send(AudioCmd::PrepFailed {
-                play_id,
-                error: msg,
-            });
+    let agent = req.client.agent_clone();
+    let mut stream = req.stream;
+    let mut error = "No playable source for this track.".to_string();
+    loop {
+        for (url, format) in stream.sources {
+            if cancel.is_cancelled() {
+                return;
+            }
+            match open_source(
+                &agent,
+                &url,
+                &format,
+                stream.encrypted_track_id.clone(),
+                &cancel,
+            ) {
+                Ok((buf, decoder)) => {
+                    if cancel.is_cancelled() {
+                        buf.cancel();
+                        return;
+                    }
+                    tracing::info!(
+                        play_id,
+                        is_preload,
+                        ready_ms = started.elapsed().as_millis(),
+                        rate = decoder.sample_rate(),
+                        "decoder_ready"
+                    );
+                    let prepared = Box::new(PreparedPlayback {
+                        for_play_id: req.for_play_id,
+                        play_id,
+                        track: req.track,
+                        format_badge: format.into(),
+                        buf,
+                        decoder,
+                    });
+                    let _ = tx.send(AudioCmd::Prepared(prepared));
+                    return;
+                }
+                Err(msg) => {
+                    tracing::warn!(play_id, "stream_source_failed");
+                    error = msg;
+                }
+            }
         }
-    };
+        if cancel.is_cancelled() || stream.encrypted_track_id.as_ref() != Some(&req.track.id) {
+            break;
+        }
+        match req.client.fallback_stream(
+            &req.track,
+            stream.fallback_id,
+            req.prefer_flac,
+            anyhow::Error::msg(error),
+        ) {
+            Ok(next) => {
+                stream = next;
+                error = "No playable source for the alternate edition.".into();
+            }
+            Err(e) => {
+                error = e.to_string();
+                break;
+            }
+        }
+    }
+    if !is_preload && !cancel.is_cancelled() {
+        let _ = tx.send(AudioCmd::PrepFailed { play_id, error });
+    }
+}
 
-    let resp = match req
-        .agent
-        .get(&req.stream.url)
+fn open_source(
+    agent: &ureq::Agent,
+    url: &str,
+    format: &str,
+    enc_track_id: Option<String>,
+    cancel: &CancelToken,
+) -> Result<(Arc<ProgressiveInner>, SymphoniaTrackDecoder), String> {
+    let started = Instant::now();
+    let resp = agent
+        .get(url)
         .set("Accept-Encoding", "identity")
         .call()
-    {
-        Ok(r) => r,
-        Err(e) => {
-            let status = e.into_response().map(|response| response.status());
-            tracing::warn!(play_id, ?status, "stream_open_failed");
-            fail("Failed to open audio stream".into());
-            return;
-        }
-    };
+        .map_err(|error| match error.into_response() {
+            Some(r) => format!("Failed to open audio stream (HTTP {}).", r.status()),
+            None => "Network error opening audio stream.".into(),
+        })?;
     if cancel.is_cancelled() {
-        return;
+        return Err("Cancelled".into());
     }
-
     let headers_ms = started.elapsed().as_millis();
     let content_len = resp
         .header("content-length")
         .and_then(|v| v.parse::<u64>().ok());
-    let buf = match ProgressiveInner::new(content_len) {
-        Ok(b) => b,
-        Err(e) => {
-            fail(format!("Failed to create temporary buffer: {e}"));
-            return;
-        }
-    };
+    let buf = ProgressiveInner::new(content_len)
+        .map_err(|e| format!("Failed to create temporary buffer: {e}"))?;
     cancel.attach(buf.clone());
     if cancel.is_cancelled() {
-        return;
+        return Err("Cancelled".into());
     }
 
-    let enc_track_id = req.stream.encrypted.then(|| req.track.id.clone());
     let buf_producer = buf.clone();
     if let Err(e) = thread::Builder::new()
         .name("deezer-stream-dl".into())
@@ -282,55 +337,13 @@ pub(super) fn prepare_stream_worker(
         })
     {
         buf.cancel();
-        fail(format!("Failed to start download thread: {e}"));
-        return;
+        return Err(format!("Failed to start download thread: {e}"));
     }
 
-    let wait_res = buf.wait_for_initial_bytes(64 * 1024);
-
-    if cancel.is_cancelled() {
-        buf.cancel();
-        return;
-    }
-    if let Err(e) = wait_res {
-        tracing::warn!(play_id, "initial_buffer_failed");
-        buf.cancel();
-        if e != "Cancelled" {
-            fail(e);
-        }
-        return;
-    }
-
+    buf.wait_for_initial_bytes(64 * 1024)
+        .inspect_err(|_| buf.cancel())?;
     let buffered_ms = started.elapsed().as_millis();
-    match SymphoniaTrackDecoder::open(buf.clone(), &req.stream.format) {
-        Ok(decoder) => {
-            if cancel.is_cancelled() {
-                buf.cancel();
-                return;
-            }
-            tracing::info!(
-                play_id,
-                is_preload,
-                headers_ms,
-                buffered_ms,
-                ready_ms = started.elapsed().as_millis(),
-                rate = decoder.sample_rate(),
-                "decoder_ready"
-            );
-            let prepared = Box::new(PreparedPlayback {
-                for_play_id: req.for_play_id,
-                play_id,
-                track: req.track,
-                format_badge: req.stream.format.into(),
-                buf,
-                decoder,
-            });
-            let _ = tx.send(AudioCmd::Prepared(prepared));
-        }
-        Err(e) => {
-            tracing::warn!(play_id, "decoder_open_failed");
-            buf.cancel();
-            fail(e);
-        }
-    }
+    tracing::info!(headers_ms, buffered_ms, "stream_buffered");
+    let decoder = SymphoniaTrackDecoder::open(buf.clone(), format).inspect_err(|_| buf.cancel())?;
+    Ok((buf, decoder))
 }

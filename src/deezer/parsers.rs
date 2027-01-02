@@ -10,18 +10,54 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-pub(super) fn extract_media_stream(root: &Value) -> Option<StreamInfo> {
-    let media = root["data"].get(0)?["media"].get(0)?;
-    let url = media["sources"].get(0)?["url"].as_str()?.to_string();
-    if url.is_empty() {
-        return None;
+pub(super) fn extract_media_stream(root: &Value, id: &str) -> Result<StreamInfo> {
+    let mut sources = Vec::new();
+    'media: for media in root["data"][0]["media"].as_array().into_iter().flatten() {
+        let format = media["format"].as_str().unwrap_or("MP3_128");
+        for source in media["sources"].as_array().into_iter().flatten() {
+            if let Some(url) = source["url"].as_str()
+                && url.starts_with("https://")
+                && !sources.iter().any(|(seen, _)| seen == url)
+            {
+                sources.push((url.to_owned(), format.to_owned()));
+                if sources.len() == 3 {
+                    break 'media;
+                }
+            }
+        }
     }
-    let format = media["format"].as_str().unwrap_or("MP3_128").to_string();
-    Some(StreamInfo {
-        url,
-        format,
-        encrypted: true,
+    if sources.is_empty() {
+        if is_license_token_expired(root) {
+            bail!("Deezer playback session expired. Please sign in again.");
+        }
+        if let Some(code) = val_to_u64(&root["data"][0]["errors"][0]["code"])
+            .or_else(|| val_to_u64(&root["errors"][0]["code"]))
+        {
+            bail!("Deezer could not provide this track (media error {code}).");
+        }
+        bail!("Deezer returned no playable sources for this track.");
+    }
+    Ok(StreamInfo {
+        sources,
+        fallback_id: None,
+        encrypted_track_id: Some(id.to_owned()),
     })
+}
+
+pub(super) fn fallback_id(song: &Value) -> Option<u64> {
+    val_to_u64(&song["FALLBACK"]["SNG_ID"])
+        .or_else(|| val_to_u64(&song["alternative"]["id"]))
+        .filter(|&id| id != 0)
+}
+
+pub(super) fn matching_edition(original: &Value, candidate: &Value) -> Option<u64> {
+    let id = val_to_u64(&candidate["id"])?;
+    (id != 0
+        && id != val_to_u64(&original["id"])?
+        && candidate["readable"] == true
+        && candidate["isrc"].as_str()? == original["isrc"].as_str()?
+        && val_to_u64(&candidate["duration"])?.abs_diff(val_to_u64(&original["duration"])?) <= 2)
+        .then_some(id)
 }
 
 pub(super) fn is_license_token_expired(root: &Value) -> bool {
@@ -142,6 +178,7 @@ pub fn parse_gw_track(v: &Value) -> Option<Track> {
         added_at: added_at.into(),
         rank,
         track_token,
+        fallback_id: fallback_id(v),
         preview_url,
     })
 }
@@ -199,6 +236,7 @@ pub(super) fn parse_public_track(
             .into(),
         rank: val_to_u64(&row["rank"]).unwrap_or(0).min(1_000_000) as u32,
         track_token: String::new(),
+        fallback_id: fallback_id(row),
         preview_url: val_to_string(&row["preview"]),
     })
 }

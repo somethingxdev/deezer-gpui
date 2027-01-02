@@ -848,7 +848,8 @@ impl DeezerApp {
                         req.play_id,
                         req.track,
                         stream,
-                        self.client.agent_clone(),
+                        self.client.clone(),
+                        self.playback.prefer_flac,
                     ),
                     Err(error) if req.preload_for.is_none() => {
                         self.audio.preparation_failed(req.play_id, error);

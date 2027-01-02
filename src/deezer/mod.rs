@@ -26,9 +26,10 @@ pub use search::SearchResults;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use covers::{ensure_cover_file, extract_public_cover_key, make_cover_key};
 use parsers::{
-    data_rows, extract_gw_results, extract_media_stream, is_license_token_expired,
-    parse_album_kind, parse_gw_artist_page, parse_gw_track as parse_gw_song, parse_home_feed,
-    parse_profile_playlist, parse_public_track, parse_results, val_to_string, val_to_u64,
+    data_rows, extract_gw_results, extract_media_stream, fallback_id, is_license_token_expired,
+    matching_edition, parse_album_kind, parse_gw_artist_page, parse_gw_track as parse_gw_song,
+    parse_home_feed, parse_profile_playlist, parse_public_track, parse_results, val_to_string,
+    val_to_u64,
 };
 use rustc_hash::FxHashSet;
 use serde_json::{Value, json};
@@ -824,16 +825,110 @@ impl DeezerClient {
     }
 
     pub fn get_stream_url(&self, track: &Track, prefer_flac: bool) -> Result<StreamInfo> {
-        let mut license_token = self.current_license_token()?;
-        let mut track_token = track.track_token.clone();
-        if track_token.is_empty() {
-            let song = self.gw_call("song.getData", json!({ "sng_id": track.id }))?;
-            track_token = val_to_string(&song["TRACK_TOKEN"]).unwrap_or_default();
-            if let Ok(updated) = self.current_license_token() {
-                license_token = updated;
+        let mut alternative = track.fallback_id;
+        match self.full_stream(&track.id, &track.track_token, prefer_flac, &mut alternative) {
+            Ok(mut stream) => {
+                stream.fallback_id = alternative;
+                Ok(stream)
+            }
+            Err(error) => self.fallback_stream(track, alternative, prefer_flac, error),
+        }
+    }
+
+    pub(crate) fn fallback_stream(
+        &self,
+        track: &Track,
+        alternative: Option<u64>,
+        prefer_flac: bool,
+        mut error: anyhow::Error,
+    ) -> Result<StreamInfo> {
+        let original_id = track.id.parse::<u64>().ok();
+        let public = std::cell::LazyCell::new(|| {
+            self.get_public_json(&format!("https://api.deezer.com/track/{}", track.id))
+                .unwrap_or(Value::Null)
+        });
+        let alternative = alternative
+            .filter(|&id| Some(id) != original_id)
+            .or_else(|| fallback_id(&public).filter(|&id| Some(id) != original_id))
+            .or_else(|| {
+                if public["readable"] != false || val_to_u64(&public["id"]) != original_id {
+                    return None;
+                }
+                let isrc = public["isrc"].as_str()?;
+                if isrc.len() != 12 || !isrc.bytes().all(|c| c.is_ascii_alphanumeric()) {
+                    return None;
+                }
+                let candidate = self
+                    .get_public_json(&format!("https://api.deezer.com/track/isrc:{isrc}"))
+                    .ok()?;
+                matching_edition(&public, &candidate)
+            });
+        // Only one replacement; it must pass the same account checks as the original.
+        if let Some(id) = alternative {
+            match self.full_stream(&id.to_string(), "", prefer_flac, &mut None) {
+                Ok(stream) => {
+                    tracing::info!("alternate_edition_resolved");
+                    return Ok(stream);
+                }
+                Err(e) => error = e,
             }
         }
 
+        if let Some(url) = public["preview"]
+            .as_str()
+            .filter(|url| !url.is_empty())
+            .or(track.preview_url.as_deref().filter(|url| !url.is_empty()))
+        {
+            return Ok(StreamInfo {
+                sources: vec![(url.to_owned(), "PREVIEW 30s".into())],
+                fallback_id: None,
+                encrypted_track_id: None,
+            });
+        }
+        Err(error)
+    }
+
+    fn full_stream(
+        &self,
+        id: &str,
+        cached_token: &str,
+        prefer_flac: bool,
+        alternative: &mut Option<u64>,
+    ) -> Result<StreamInfo> {
+        let mut fresh_media = || {
+            let song = self.gw_call("song.getData", json!({ "sng_id": id }))?;
+            *alternative = fallback_id(&song).or(*alternative);
+            let token = song["TRACK_TOKEN"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .context("Deezer did not provide a playback token for this edition.")?;
+            self.request_media(token, prefer_flac)
+        };
+        let media = if cached_token.is_empty() {
+            fresh_media()
+        } else {
+            self.request_media(cached_token, prefer_flac)
+        };
+        let expired = match &media {
+            Ok(root) => is_license_token_expired(root),
+            Err(error) => matches!(
+                error.downcast_ref::<ureq::Error>(),
+                Some(ureq::Error::Status(401, _))
+            ),
+        };
+        if expired {
+            self.refresh_session(None)
+                .context("Failed to refresh the Deezer playback session.")?;
+        } else {
+            let stream = extract_media_stream(&media?, id);
+            if stream.is_ok() || cached_token.is_empty() {
+                return stream;
+            }
+        }
+        extract_media_stream(&fresh_media()?, id)
+    }
+
+    fn request_media(&self, token: &str, prefer_flac: bool) -> Result<Value> {
         let formats = if prefer_flac {
             json!([
                 { "cipher": "BF_CBC_STRIPE", "format": "FLAC" },
@@ -847,79 +942,36 @@ impl DeezerClient {
             ])
         };
 
-        let request_url = |lic: &str, tok: &str| -> Result<Value> {
-            let body = json!({
-                "license_token": lic,
-                "media": [{
-                    "type": "FULL",
-                    "formats": formats
-                }],
-                "track_tokens": [tok]
-            });
-            let mut req = self
-                .agent
-                .post("https://media.deezer.com/v1/get_url")
-                .set("User-Agent", USER_AGENT)
-                .set("Content-Type", "application/json");
-            let cookie_hdr = self.cookie_header();
-            if !cookie_hdr.is_empty() {
-                req = req.set("Cookie", &cookie_hdr);
-            }
-            let resp = req.send_json(body)?;
-            Ok(resp.into_json()?)
-        };
-
-        let mut media_root = request_url(&license_token, &track_token).ok();
-        if media_root.as_ref().and_then(extract_media_stream).is_none() {
-            if media_root.as_ref().is_none_or(is_license_token_expired)
-                && self.refresh_session(None).is_ok()
-                && let Ok(fresh_lic) = self.current_license_token()
-            {
-                license_token = fresh_lic;
-            }
-            if let Ok(song) = self.gw_call("song.getData", json!({ "sng_id": track.id }))
-                && let Some(fresh) = val_to_string(&song["TRACK_TOKEN"])
-                && !fresh.is_empty()
-            {
-                track_token = fresh;
-                if let Ok(updated) = self.current_license_token() {
-                    license_token = updated;
+        let body = json!({
+            "license_token": self.current_license_token()?,
+            "media": [{
+                "type": "FULL",
+                "formats": formats
+            }],
+            "track_tokens": [token]
+        });
+        let mut req = self
+            .agent
+            .post("https://media.deezer.com/v1/get_url")
+            .set("User-Agent", USER_AGENT)
+            .set("Content-Type", "application/json");
+        let cookie_hdr = self.cookie_header();
+        if !cookie_hdr.is_empty() {
+            req = req.set("Cookie", &cookie_hdr);
+        }
+        let resp = req.send_json(body).map_err(|error| {
+            let message = match &error {
+                ureq::Error::Status(status, _) => {
+                    format!("Deezer media request failed (HTTP {status}).")
                 }
-            }
-            if !track_token.is_empty() {
-                media_root = request_url(&license_token, &track_token).ok();
-            }
-        }
-
-        if let Some(info) = media_root.as_ref().and_then(extract_media_stream) {
-            return Ok(info);
-        }
-
-        // Prefer a fresh signed preview URL from the public API over an in-memory one that may have expired.
-        let public_url = format!("https://api.deezer.com/track/{}", track.id);
-        if let Ok(v) = self.get_public_json(&public_url)
-            && let Some(preview) = val_to_string(&v["preview"])
-            && !preview.is_empty()
-        {
-            return Ok(StreamInfo {
-                url: preview,
-                format: "PREVIEW 30s".to_string(),
-                encrypted: false,
-            });
-        }
-        if let Some(ref preview) = track.preview_url
-            && !preview.is_empty()
-        {
-            return Ok(StreamInfo {
-                url: preview.clone(),
-                format: "PREVIEW 30s".to_string(),
-                encrypted: false,
-            });
-        }
-
-        bail!(
-            "Deezer did not return a stream URL (track may be unavailable in your region or require a subscription)"
-        )
+                ureq::Error::Transport(_) => {
+                    "Network error contacting Deezer media servers.".to_string()
+                }
+            };
+            anyhow!(error).context(message)
+        })?;
+        resp.into_json()
+            .context("Deezer returned an invalid media response.")
     }
 
     pub fn ensure_cover_cached(&self, cover_id: &str) -> Option<PathBuf> {

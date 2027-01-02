@@ -11,6 +11,105 @@ use anyhow::anyhow;
 use serde_json::json;
 use std::fs;
 
+#[allow(clippy::result_large_err)] // ureq's middleware signature fixes the error type.
+fn playback_client(responses: Vec<(&'static str, Value)>) -> DeezerClient {
+    let responses = Mutex::new(responses.into_iter());
+    let mut client = DeezerClient::new().unwrap();
+    client.agent = ureq::AgentBuilder::new()
+        .middleware(move |req: ureq::Request, _: ureq::MiddlewareNext| {
+            let (endpoint, body) = responses
+                .lock()
+                .unwrap()
+                .next()
+                .expect("unexpected request");
+            assert!(req.url().contains(endpoint), "expected {endpoint}");
+            ureq::Response::new(200, "OK", &body.to_string())
+        })
+        .build();
+    *client.session.write().unwrap() = Some(SessionInternal {
+        public: UserSession {
+            user_id: 1,
+            user_name: String::new(),
+            loved_playlist_id: String::new(),
+            can_lossless: false,
+        },
+        api_token: "mock".into(),
+        license_token: "mock".into(),
+    });
+    client
+}
+
+#[test]
+fn unavailable_edition_uses_matching_recording_before_preview() {
+    let original = json!({"id":3891246,"readable":false,"isrc":"USEE10001295","duration":188,
+        "preview":"https://example.invalid/preview"});
+    let replacement = json!({"id":6161511,"readable":true,"isrc":"USEE10001295","duration":188});
+    for (field, value) in [
+        ("readable", json!(false)),
+        ("id", json!(3891246)),
+        ("duration", json!(320)),
+        ("isrc", json!("OTHER")),
+    ] {
+        let mut wrong = replacement.clone();
+        wrong[field] = value;
+        assert_eq!(matching_edition(&original, &wrong), None);
+    }
+    let client = playback_client(vec![
+        ("song.getData", json!({"results":{"TRACK_TOKEN":"old"}})),
+        (
+            "media.deezer.com",
+            json!({"data":[{"errors":[{"code":4000}]}]}),
+        ),
+        ("track/3891246", original),
+        ("track/isrc:USEE10001295", replacement),
+        ("song.getData", json!({"results":{"TRACK_TOKEN":"new"}})),
+        (
+            "media.deezer.com",
+            json!({"data":[{"media":[
+                {"sources":[]},
+                {"format":"MP3_320","sources":[{"url":""},{"url":"https://example.invalid/1"},{"url":"https://example.invalid/1"}]},
+                {"format":"MP3_128","sources":[{"url":"https://example.invalid/2"}]}
+            ]}]}),
+        ),
+    ]);
+    let track = parse_gw_track(&json!({"SNG_ID":"3891246"})).unwrap();
+    let stream = client.get_stream_url(&track, false).unwrap();
+    assert_eq!(track.id, "3891246");
+    assert_eq!(stream.encrypted_track_id.as_deref(), Some("6161511"));
+    assert_eq!(stream.sources.len(), 2);
+    assert_eq!(stream.sources[0].1, "MP3_320");
+    assert_eq!(stream.sources[1].1, "MP3_128");
+}
+
+#[test]
+fn gateway_fallback_is_bounded_and_only_reports_the_final_failure() {
+    let track = parse_gw_track(&json!({"SNG_ID":"1","FALLBACK":{"SNG_ID":"2"}})).unwrap();
+    assert_eq!(track.fallback_id, Some(2));
+    for preview in ["", "https://example.invalid/preview"] {
+        let client = playback_client(vec![
+            ("song.getData", json!({"results":{}})),
+            (
+                "song.getData",
+                json!({"results":{"TRACK_TOKEN":"new","FALLBACK":{"SNG_ID":"1"}}}),
+            ),
+            (
+                "media.deezer.com",
+                json!({"errors":[{"code":4001,"message":"secret"}]}),
+            ),
+            ("track/1", json!({"preview":preview})),
+        ]);
+        let result = client.get_stream_url(&track, false);
+        if preview.is_empty() {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("4001") && !error.contains("secret"));
+        } else {
+            let stream = result.unwrap();
+            assert_eq!(stream.encrypted_track_id, None);
+            assert_eq!(stream.sources[0].0, preview);
+        }
+    }
+}
+
 #[test]
 fn favorite_track_ids_reject_missing_data_and_paginate_all_pages() {
     assert!(favorite_track_id_pages(|_, _| Ok(json!({}))).is_err());
@@ -801,6 +900,6 @@ fn live_deezer_contract() {
         let stream = client
             .get_stream_url(&flow[0], session.can_lossless)
             .expect("media get_stream_url");
-        assert!(!stream.url.is_empty());
+        assert!(!stream.sources.is_empty());
     }
 }
