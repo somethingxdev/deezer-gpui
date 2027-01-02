@@ -151,6 +151,7 @@ pub(crate) struct DeezerApp {
     pending_play: Option<StreamRequest>,
     tx: UnboundedSender<BackendEvent>,
     cred_tx: UnboundedSender<CredOp>,
+    credentials: Option<Task<()>>,
     media_controls: Option<MediaControls>,
     webview_child: Arc<Mutex<Option<Child>>>,
     navigation: navigation::Navigation,
@@ -187,6 +188,33 @@ pub(crate) struct DeezerApp {
 }
 
 impl DeezerApp {
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.auth.logout_unconfirmed) {
+            self.auth.login_error = Some(
+                "Auto-login may still be enabled. Close the window again to quit anyway.".into(),
+            );
+            cx.notify();
+            return;
+        }
+        // Drain queued writes/deletes while the GPUI context is still available.
+        let Some(done) = self.credentials.take() else {
+            return;
+        };
+        self.cred_tx.close_channel();
+        let handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let timeout = cx.background_executor().timer(Duration::from_secs(2));
+            if matches!(
+                futures::future::select(done, timeout).await,
+                futures::future::Either::Right(_)
+            ) {
+                tracing::warn!("credential_shutdown_timeout");
+            }
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>, smoke_test: bool) -> Self {
         let client = Arc::new(DeezerClient::new().expect("Failed to initialize TLS client"));
         let audio = AudioController::new();
@@ -230,38 +258,11 @@ impl DeezerApp {
             )
             .await;
         });
-        // Drain queued writes/deletes while the GPUI context is still available.
-        let credentials = std::cell::Cell::new(Some(credentials));
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            let Ok(task) = owner.update(cx, |app, cx| {
-                if std::mem::take(&mut app.auth.logout_unconfirmed) {
-                    app.auth.login_error = Some(
-                        "Auto-login may still be enabled. Close the window again to quit anyway."
-                            .into(),
-                    );
-                    cx.notify();
-                    return None;
-                }
-                app.cred_tx.close_channel();
-                credentials.take()
-            }) else {
-                return true;
-            };
-            let Some(done) = task else { return false };
-            let handle = Window::window_handle(window);
-            cx.spawn(async move |cx| {
-                let timeout = cx.background_executor().timer(Duration::from_secs(2));
-                if matches!(
-                    futures::future::select(done, timeout).await,
-                    futures::future::Either::Right(_)
-                ) {
-                    tracing::warn!("credential_shutdown_timeout");
-                }
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            })
-            .detach();
-            false
+            owner
+                .update(cx, |app, cx| app.request_close(window, cx))
+                .is_err()
         });
 
         let media_controls = if smoke_test {
@@ -490,6 +491,7 @@ impl DeezerApp {
             pending_play: None,
             tx,
             cred_tx,
+            credentials: Some(credentials),
             media_controls,
             webview_child: Arc::new(Mutex::new(None)),
             navigation: navigation::Navigation::default(),
@@ -2087,8 +2089,8 @@ impl Render for Pane {
     }
 }
 
-impl Render for DeezerApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl DeezerApp {
+    fn render_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.auth.session.is_none() {
             return self.render_login(window, cx).into_any_element();
         }
@@ -2127,6 +2129,24 @@ impl Render for DeezerApp {
                     ),
             )
             .into_any_element()
+    }
+}
+
+impl Render for DeezerApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = self.render_body(window, cx);
+        #[cfg(target_os = "linux")]
+        if matches!(window.window_decorations(), Decorations::Client { .. }) {
+            let bar = component::TitleBar::new()
+                .child("Reezer")
+                .on_close_window(cx.listener(|app, _, window, cx| app.request_close(window, cx)));
+            return v_flex()
+                .size_full()
+                .child(bar)
+                .child(div().flex_1().min_h_0().w_full().child(body))
+                .into_any_element();
+        }
+        body
     }
 }
 
