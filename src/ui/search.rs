@@ -7,9 +7,7 @@ use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -195,14 +193,7 @@ impl DeezerApp {
     fn search_overview(&self, width: f32, cx: &Context<Self>) -> impl IntoElement {
         let t = cx.theme();
         let (cols, size, gap) = card_layout(width);
-        let mut body = v_flex()
-            .id("search-overview")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .gap_7()
-            .pt_2()
-            .pb_8();
+        let mut body = v_flex().gap_7().pt_2().pb_8();
         let tracks = &self.library.search.tracks;
         let row_limit = tracks.len().min(self.library.tracks.len());
         if row_limit > 0 {
@@ -323,7 +314,7 @@ impl DeezerApp {
                 );
             }
         }
-        body
+        self.scroll_page("search-overview", body)
     }
 }
 

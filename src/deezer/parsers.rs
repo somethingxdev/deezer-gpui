@@ -259,6 +259,7 @@ pub(super) fn parse_profile_playlist(item: &Value) -> Option<(String, PlaylistSu
                 .or_else(|| val_to_string(&item["USER"]["BLOG_NAME"]))
                 .unwrap_or_default(),
             creator_id: val_to_u64(&item["PARENT_USER_ID"]).filter(|&uid| uid != 0),
+            collaborative: val_to_u64(&item["STATUS"]) == Some(2),
         },
     ))
 }

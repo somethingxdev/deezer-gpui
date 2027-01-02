@@ -38,6 +38,17 @@ pub struct PlaylistSummary {
     pub creator: String,
     #[serde(default)]
     pub creator_id: Option<u64>,
+    #[serde(default)]
+    pub collaborative: bool,
+}
+
+impl PlaylistSummary {
+    pub fn writable_by(&self, user: &UserSession) -> bool {
+        user.user_id != 0
+            && self.id != user.loved_playlist_id
+            && self.id.parse::<u64>().is_ok_and(|id| id > 0)
+            && (self.creator_id == Some(user.user_id) || self.collaborative)
+    }
 }
 
 #[derive(Clone, Debug)]

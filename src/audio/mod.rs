@@ -6,6 +6,7 @@ pub mod equalizer;
 mod gapless;
 pub mod output;
 mod resampler;
+mod stream;
 mod worker;
 
 #[cfg(test)]

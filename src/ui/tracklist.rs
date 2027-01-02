@@ -73,8 +73,10 @@ fn filter_track_indices(tracks: &[Track], needle: &str) -> Option<Arc<Vec<usize>
 
 impl DeezerApp {
     pub(crate) fn refresh_track_filter(&mut self) {
-        self.library.filtered_tracks =
-            filter_track_indices(&self.library.tracks, &self.library.track_filter);
+        self.library.filtered_tracks = filter_track_indices(
+            &self.library.tracks,
+            &self.library.track_filter.trim().to_lowercase(),
+        );
     }
 
     pub(super) fn render_tracklist_view(
@@ -174,6 +176,7 @@ impl DeezerApp {
                     cover_key: cover_owned.clone(),
                     creator: creator_owned.clone(),
                     creator_id: None,
+                    collaborative: false,
                 },
                 liked: self.is_playlist_liked(id),
                 owned: self.is_playlist_owned(id),
@@ -363,6 +366,35 @@ impl DeezerApp {
                                 liked,
                                 owned,
                             } => {
+                                if owned
+                                    && self.auth.session.as_ref().is_some_and(|user| {
+                                        summary.id != user.loved_playlist_id && user.user_id != 0
+                                    })
+                                {
+                                    return bar.child(
+                                        Button::new("rename-playlist")
+                                            .secondary()
+                                            .rounded_full()
+                                            .icon(Glyph::Pencil)
+                                            .tooltip("Rename playlist")
+                                            .accessibility_label("Rename playlist")
+                                            .disabled(
+                                                self.library.saving_playlist
+                                                    || self.library.loading_playlists,
+                                            )
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.playlist_name(
+                                                    Some((
+                                                        summary.id.clone(),
+                                                        summary.title.clone(),
+                                                    )),
+                                                    None,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    );
+                                }
                                 let tip = if owned {
                                     "Your playlist"
                                 } else if liked {
@@ -621,7 +653,11 @@ impl DeezerApp {
                     el.child(empty_state(
                         Glyph::Music,
                         "No tracks here yet",
-                        "Heart your favorite tracks and they will appear in your library.",
+                        if is_playlist {
+                            "Use Add to playlist in a track’s menu to add music."
+                        } else {
+                            "Heart your favorite tracks and they will appear in your library."
+                        },
                         cx,
                     ))
                 },
@@ -727,7 +763,12 @@ impl DeezerApp {
             .gap_1()
             .pb_2()
             .child(header)
-            .child(div().flex_1().min_h_0().child(list.size_full()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list.track_scroll(&self.page_scroll).size_full()),
+            )
     }
 }
 

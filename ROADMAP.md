@@ -10,13 +10,17 @@ The immediate goal is to let people find a song, queue it, save it to a playlist
 
 ## 0.3.0 — Queue, navigation and playlists
 
-Work in this order so each change can be tried independently.
-
 - [x] **Track menu.** Add a track to the end of the queue, copy its public Deezer link and open the artist or album. Preserve shuffle, repeat and the current song.
-- [ ] **Back and Forward.** Return from an artist to the same song in a filtered playlist. Restore the filter, scroll position and search results. Clear saved views on sign-out.
-- [ ] **Add to playlist.** Search writable playlists, check for duplicates and confirm the change after Deezer accepts it. Verify the track is still there after refresh. A failed request must leave the list intact.
-- [ ] **Manage playlists.** Create and rename a playlist, remove a selected occurrence and reorder tracks. Verify permissions, cancellation and recovery from a failed save before adding bulk edits.
-- [ ] **Playback recovery.** Retry brief network interruptions with a limit. Respect pause and skip during a retry. Keep audio paused after an output disconnect.
+- [x] **Queue and playing indicator.** Open the queue over the page and animate the playing track’s artwork. Respect reduced motion.
+- [x] **Back and Forward.** Restore the filter, scroll position and search results. Clear saved views on sign-out.
+- [x] **Add to playlist.** Search writable playlists, check duplicates and read back changes from Deezer. Leave the local list intact on failure.
+- [x] **Manage playlists.** Create a private playlist, rename it, reorder tracks and confirm removal of a unique track. Check ownership and the current server order.
+- [x] **Playback recovery.** Limit retries on temporary network errors and check the returned byte range. Preserve pause, skip and output disconnect behavior.
+
+### Remaining verification
+
+- [ ] Test writes and refresh with a disposable playlist on an authorized Deezer account. Offline tests cover success, cancellation, stale lists, permission errors and failed saves.
+- [ ] Verify whether Deezer can address a selected occurrence of a repeated song ID. Removal is blocked in that case to protect the other copies.
 
 ## After 0.3.0
 

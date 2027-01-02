@@ -80,10 +80,21 @@ impl ArtistPicker {
     }
 }
 
+pub(crate) struct HistoryEntry {
+    pub section: NavSection,
+    pub offset: f32,
+    pub filter: String,
+    pub search: Option<Arc<SearchResults>>,
+    pub artist_tab: usize,
+    pub album_filter: usize,
+    pub newest: bool,
+    pub channel_offsets: FxHashMap<usize, usize>,
+}
+
 pub(crate) struct LibraryState {
     pub(crate) active_section: NavSection,
-    pub(crate) nav_back: Vec<NavSection>,
-    pub(crate) nav_forward: Vec<NavSection>,
+    pub(crate) nav_back: Vec<HistoryEntry>,
+    pub(crate) nav_forward: Vec<HistoryEntry>,
     pub(crate) home_feed: HomeFeed,
     pub(crate) home_shelf_offsets: FxHashMap<usize, usize>,
     pub(crate) channel_shelves: Vec<HomeShelf>,
@@ -91,7 +102,8 @@ pub(crate) struct LibraryState {
     pub(crate) is_loading_home: bool,
     pub(crate) selected_flow_mood: usize,
     pub(crate) loading_playlists: bool,
-    pub(crate) search: SearchResults,
+    pub(crate) saving_playlist: bool,
+    pub(crate) search: Arc<SearchResults>,
     pub(crate) collection: Option<Box<CollectionInfo>>,
     pub(crate) playlists: Vec<PlaylistSummary>,
     pub(crate) albums: Vec<AlbumSummary>,
@@ -132,7 +144,8 @@ impl Default for LibraryState {
             is_loading_home: false,
             selected_flow_mood: 0,
             loading_playlists: false,
-            search: SearchResults::default(),
+            saving_playlist: false,
+            search: Arc::default(),
             collection: None,
             playlists: Vec::new(),
             albums: Vec::new(),
@@ -160,6 +173,20 @@ impl Default for LibraryState {
 }
 
 impl LibraryState {
+    pub fn history_entry(&self, offset: f32) -> HistoryEntry {
+        HistoryEntry {
+            section: self.active_section.clone(),
+            offset,
+            filter: self.track_filter.clone(),
+            search: matches!(self.active_section, NavSection::Search(..))
+                .then(|| self.search.clone()),
+            artist_tab: self.artist_tab,
+            album_filter: self.artist_album_filter,
+            newest: self.artist_album_sort_newest,
+            channel_offsets: self.channel_offsets.clone(),
+        }
+    }
+
     pub fn artist_added(&mut self, id: u64, success: bool) {
         let picker = &mut self.picker;
         picker.remaining -= 1;
@@ -378,6 +405,29 @@ mod tests {
     use crate::deezer::parse_gw_track;
     use serde_json::json;
     use std::sync::Arc;
+
+    #[test]
+    fn history_preserves_filter_scroll_and_search_without_copying_results() {
+        use super::{LibraryState, NavSection, SearchKind};
+        let mut lib = LibraryState {
+            active_section: NavSection::Playlist("7".into(), "Mix".into()),
+            track_filter: "Кино".into(),
+            ..Default::default()
+        };
+        lib.nav_back.push(lib.history_entry(-820.5));
+        lib.track_filter.clear();
+        lib.active_section = NavSection::Search("songs".into(), SearchKind::Tracks);
+        Arc::make_mut(&mut lib.search).query = "songs".into();
+        let search = lib.history_entry(-123.);
+        assert!(Arc::ptr_eq(search.search.as_ref().unwrap(), &lib.search));
+        lib.nav_forward.push(search);
+        Arc::make_mut(&mut lib.search).query = "new".into();
+        assert_eq!(lib.nav_forward[0].search.as_ref().unwrap().query, "songs");
+        assert_eq!(lib.nav_back[0].filter, "Кино");
+        assert_eq!(lib.nav_back[0].offset, -820.5);
+        lib = LibraryState::default();
+        assert!(lib.nav_back.is_empty() && lib.nav_forward.is_empty());
+    }
 
     #[test]
     fn equalizer_profiles_are_isolated_across_logout() {

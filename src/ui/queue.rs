@@ -1,4 +1,4 @@
-use super::{QUEUE, empty_state, format_mm_ss, heading, render_cover_art};
+use super::{empty_state, format_mm_ss, render_track_cover};
 use crate::queue::{PlaybackQueue, Repeat};
 use crate::{DeezerApp, NavSection, PlaybackSnapshot, Track};
 use gpui_kit::assets::IconName as LucideIcon;
@@ -15,10 +15,43 @@ use std::ops::Range;
 use std::sync::Arc;
 
 impl DeezerApp {
-    pub(super) fn toggle_queue(&mut self) {
-        self.queue_open = self.playback.lyrics.open || !self.queue_open;
-        self.playback.lyrics.open = false;
+    pub(super) fn toggle_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.queue_open {
+            self.queue_open = false;
+            window.close_sheet(cx);
+            return;
+        }
+        self.queue_open = true;
         self.scroll_to_current();
+        let owner = cx.weak_entity();
+        window.open_sheet(cx, move |sheet, _, cx| {
+            let owner = owner.clone();
+            let Ok((title, panel)) = owner.update(cx, |this, cx| {
+                let queue = &this.playback.queue;
+                let title = queue
+                    .position()
+                    .map(|pos| format!("Queue · {} of {}", pos + 1, queue.len()))
+                    .unwrap_or_else(|| "Queue".into());
+                (
+                    title,
+                    this.render_queue(cx).image_cache(this.image_cache.clone()),
+                )
+            }) else {
+                return sheet;
+            };
+            sheet
+                .title(title)
+                .size(px(380.))
+                .p_0()
+                .resizable(false)
+                .child(panel.h_full())
+                .on_close(move |_, _, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.queue_open = false;
+                        cx.notify();
+                    });
+                })
+        });
     }
 
     pub(super) fn render_queue(&self, cx: &Context<Self>) -> Div {
@@ -68,10 +101,11 @@ impl DeezerApp {
                                         }
                                         cx.notify();
                                     }))
-                                    .child(render_cover_art(
+                                    .child(render_track_cover(
                                         this.thumbnail(&track.cover_id, cx),
                                         42.,
                                         7.,
+                                        selected && this.playback.snap.is_playing,
                                         cx,
                                     ))
                                     .child(
@@ -103,6 +137,7 @@ impl DeezerApp {
                                     .child(this.track_actions(
                                         track.clone(),
                                         Some((index, source)),
+                                        None,
                                         cx,
                                     )),
                             )
@@ -117,46 +152,9 @@ impl DeezerApp {
                 .pb_3()
                 .child(list.track_scroll(&self.queue_scroll).size_full())
         });
-        let theme = cx.theme();
         v_flex()
-            .w(px(QUEUE))
-            .h_full()
-            .flex_shrink_0()
-            .bg(theme.sidebar)
-            .border_l_1()
-            .border_color(theme.border)
-            .child(
-                h_flex()
-                    .h(px(76.))
-                    .px_5()
-                    .items_center()
-                    .gap_3()
-                    .flex_shrink_0()
-                    .child(heading("Queue", 22.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(
-                                current
-                                    .map(|i| format!("{} of {count}", i + 1))
-                                    .unwrap_or_default(),
-                            ),
-                    )
-                    .child(
-                        Button::new("close-queue")
-                            .ghost()
-                            .small()
-                            .icon(LucideIcon::X)
-                            .accessibility_label("Close queue")
-                            .tooltip("Close queue")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.queue_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .w_full()
+            .min_h_0()
             .when(count == 0, |el| {
                 el.child(empty_state(
                     LucideIcon::ListMusic,
@@ -267,11 +265,29 @@ impl DeezerApp {
         &self,
         track: Track,
         queued: Option<(usize, usize)>,
+        library_index: Option<usize>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let owner = cx.weak_entity();
         let is_liked = self.is_track_liked(&track.id);
         let track_id = track.id.parse::<u64>().ok().filter(|&id| id > 0);
+        let busy = self.library.saving_playlist || self.library.loading_playlists;
+        let playlist = library_index.and_then(|index| {
+            let NavSection::Playlist(id, _) = &self.library.active_section else {
+                return None;
+            };
+            let user = self.auth.session.as_ref()?;
+            self.library.playlists.iter().find(|p| {
+                &p.id == id && p.creator_id == Some(user.user_id) && p.writable_by(user)
+            })?;
+            Some((
+                id.clone(),
+                Arc::downgrade(&self.library.tracks),
+                index,
+                self.library.tracks.len(),
+            ))
+        });
+        let filtered = self.library.filtered_tracks.is_some();
         let list = queued.map(|(i, source)| {
             let tracks = self.playback.queue.tracks();
             (i, source, Arc::downgrade(tracks), tracks.len())
@@ -343,6 +359,35 @@ impl DeezerApp {
                             }));
                     }
                 }
+                if let Some(id) = track_id {
+                    let owner = owner.clone();
+                    let track = track.clone();
+                    menu = menu.item(PopupMenuItem::new("Add to playlist…").disabled(busy).on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| this.pick_playlist(id, track.clone(), window, cx));
+                    }));
+                }
+                if let Some((id, tracks, index, len)) = &playlist {
+                    let index = *index;
+                    menu = menu.separator();
+                    for (label, to, disabled) in [
+                        ("Move up in playlist", Some(index.saturating_sub(1)), filtered || index == 0),
+                        ("Move down in playlist", Some(index + 1), filtered || index + 1 >= *len),
+                        ("Remove from playlist…", None, false),
+                    ] {
+                        let owner = owner.clone();
+                        let tracks = tracks.clone();
+                        let id = id.clone();
+                        menu = menu.item(PopupMenuItem::new(label).disabled(busy || disabled).on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if let Some(displayed) = tracks.upgrade()
+                                    && Arc::ptr_eq(&displayed, &this.library.tracks)
+                                    && matches!(&this.library.active_section, NavSection::Playlist(current, _) if current == &id) {
+                                    this.change_playlist_row(id.clone(), displayed, index, to, window, cx);
+                                }
+                            });
+                        }));
+                    }
+                }
                 let artist = track
                     .artist_id
                     .map(|id| NavSection::Artist(id, track.artist.to_string()));
@@ -355,8 +400,11 @@ impl DeezerApp {
                 for (label, section) in [("Go to artist", artist), ("Go to album", album)] {
                     if let Some(section) = section {
                         let owner = owner.clone();
-                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
                             let _ = owner.update(cx, |this, cx| {
+                                if this.queue_open {
+                                    this.toggle_queue(window, cx);
+                                }
                                 this.navigate_to(section.clone());
                                 cx.notify();
                             });

@@ -4,6 +4,7 @@ mod covers;
 mod lyrics;
 mod models;
 mod parsers;
+mod playlist;
 mod search;
 mod track_info;
 pub use track_info::TrackInfo;
@@ -21,6 +22,7 @@ pub use models::{
 };
 #[cfg(test)]
 pub use parsers::parse_gw_track;
+pub(crate) use playlist::{PlaylistEdit, PlaylistSaved};
 pub use search::SearchResults;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -136,6 +138,10 @@ impl DeezerClient {
     }
 
     fn gw_call_once(&self, method: &str, api_token: &str, body: &Value) -> Result<Value> {
+        extract_gw_results(self.gw_response(method, api_token, body)?)
+    }
+
+    fn gw_response(&self, method: &str, api_token: &str, body: &Value) -> Result<Value> {
         let url = format!(
             "https://www.deezer.com/ajax/gw-light.php?method={method}&input=3&api_version=1.0&api_token={api_token}"
         );
@@ -156,11 +162,8 @@ impl DeezerClient {
             .with_context(|| format!("Deezer API network error ({method})"))?;
 
         self.update_cookies_from_response(&resp);
-        let root: Value = resp
-            .into_json()
-            .with_context(|| format!("Invalid JSON from Deezer ({method})"))?;
-
-        extract_gw_results(root)
+        resp.into_json()
+            .with_context(|| format!("Invalid JSON from Deezer ({method})"))
     }
 
     fn refresh_session(&self, stale_api_token: Option<&str>) -> Result<()> {
@@ -919,6 +922,13 @@ impl DeezerClient {
         if expired {
             self.refresh_session(None)
                 .context("Failed to refresh the Deezer playback session.")?;
+        } else if media.as_ref().is_err_and(|e| {
+            matches!(
+                e.downcast_ref::<ureq::Error>(),
+                Some(ureq::Error::Transport(_) | ureq::Error::Status(408 | 500 | 502..=504, _))
+            )
+        }) {
+            std::thread::sleep(Duration::from_millis(250));
         } else {
             let stream = extract_media_stream(&media?, id);
             if stream.is_ok() || cached_token.is_empty() {

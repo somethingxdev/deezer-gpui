@@ -95,6 +95,11 @@ Shortcuts apply while the player has focus, except when typing or using a menu.
 <summary>Playback tips</summary>
 
 - **Queue:** open a track’s `…` menu. **Play next** puts it after the current song. **Add to queue** puts it last, even with shuffle on. Adding to an empty queue leaves playback paused.
+- **Now playing:** the queue slides over the page. Press Esc to close it. Moving bars mark the playing track in the queue and track lists.
+- **Playlists:** click `+` beside the current song or choose **Add to playlist…** from `…`. Search your playlists and shared collaborative playlists, or create a private one with the song. Reezer checks for duplicates and reads the playlist back from Deezer after saving.
+- **Editing:** use the pencil to rename your playlist. In the track menu, confirm removal or move a track up or down. Clear the filter to reorder. If a song ID appears more than once, Reezer blocks removal to protect the other copies.
+- **Navigation:** Back and Forward restore the filter, scroll position and search results. Signing out clears this history.
+- **Network interruptions:** Reezer retries temporary failures and can resume a partial download when the server supports byte ranges and the length is known.
 - **Track links:** use `…` to open the artist or album, or choose **Copy Deezer link** to share the song.
 - **Restoring playback:** the queue opens paused after a restart. You can disable queue restoration in settings. Volume, quality and EQ profiles are saved separately for each account.
 - **Quality:** the format indicator shows your preference before playback and the actual stream format once loaded. A quality change applies to the next stream request, so a preloaded track may keep the previous format.

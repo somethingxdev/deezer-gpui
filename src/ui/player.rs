@@ -36,6 +36,7 @@ impl DeezerApp {
             };
         let compact = player_w < 1100.;
         let narrow = player_w < 830.;
+        let icon_width = px(if narrow { 32. } else { 38. });
         let cur_track = self.playback.snap.current_track.as_deref().cloned();
         let cover_path = cur_track
             .as_ref()
@@ -229,36 +230,57 @@ impl DeezerApp {
                                             ),
                                     )
                                     .when_some(cur_track, |row, track| {
+                                        let add =
+                                            track.id.parse::<u64>().ok().filter(|&id| id > 0).map(
+                                                |id| self.playlist_button(id, track.clone(), cx),
+                                            );
                                         row.child(
-                                            Button::new("btn-player-like")
-                                                .ghost()
-                                                .rounded_full()
-                                                .p_0()
-                                                .w(px(36.0))
-                                                .h(px(36.0))
+                                            h_flex()
                                                 .flex_shrink_0()
-                                                .when(is_liked, |b| b.text_color(heart_accent))
-                                                .child(animated_heart(
-                                                    ("player-like-pop", like_pulse.unwrap_or(0)),
-                                                    is_liked,
-                                                    like_pulse,
-                                                    19.0,
-                                                    36.0,
-                                                    heart_accent,
-                                                ))
-                                                .accessibility_label(if is_liked {
-                                                    "Remove from favorite tracks"
-                                                } else {
-                                                    "Add to favorite tracks"
-                                                })
-                                                .tooltip(if is_liked {
-                                                    "Remove from favorite tracks"
-                                                } else {
-                                                    "Add to favorite tracks"
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.toggle_track_like(track.clone(), cx);
-                                                })),
+                                                .items_center()
+                                                .when(narrow, |actions| actions.flex_col())
+                                                .child(
+                                                    Button::new("btn-player-like")
+                                                        .ghost()
+                                                        .rounded_full()
+                                                        .p_0()
+                                                        .w(px(36.0))
+                                                        .h(px(36.0))
+                                                        .flex_shrink_0()
+                                                        .when(is_liked, |b| {
+                                                            b.text_color(heart_accent)
+                                                        })
+                                                        .child(animated_heart(
+                                                            (
+                                                                "player-like-pop",
+                                                                like_pulse.unwrap_or(0),
+                                                            ),
+                                                            is_liked,
+                                                            like_pulse,
+                                                            19.0,
+                                                            36.0,
+                                                            heart_accent,
+                                                        ))
+                                                        .accessibility_label(if is_liked {
+                                                            "Remove from favorite tracks"
+                                                        } else {
+                                                            "Add to favorite tracks"
+                                                        })
+                                                        .tooltip(if is_liked {
+                                                            "Remove from favorite tracks"
+                                                        } else {
+                                                            "Add to favorite tracks"
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.toggle_track_like(
+                                                                    track.clone(),
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                                .children(add),
                                         )
                                     }),
                             ),
@@ -277,7 +299,7 @@ impl DeezerApp {
                                             .ghost()
                                             .rounded_full()
                                             .p_0()
-                                            .w(px(38.0))
+                                            .w(icon_width)
                                             .h(px(38.0))
                                             .selected(shuffled)
                                             .when(shuffled, |b| b.text_color(theme.primary))
@@ -300,7 +322,7 @@ impl DeezerApp {
                                             .ghost()
                                             .rounded_full()
                                             .p_0()
-                                            .w(px(42.0))
+                                            .w(px(if narrow { 36. } else { 42. }))
                                             .h(px(42.0))
                                             .child(media_icon(SVG_MEDIA_PREV, 22.0))
                                             .accessibility_label("Previous track")
@@ -348,7 +370,7 @@ impl DeezerApp {
                                             .ghost()
                                             .rounded_full()
                                             .p_0()
-                                            .w(px(42.0))
+                                            .w(px(if narrow { 36. } else { 42. }))
                                             .h(px(42.0))
                                             .child(media_icon(SVG_MEDIA_NEXT, 22.0))
                                             .accessibility_label("Next track")
@@ -363,7 +385,7 @@ impl DeezerApp {
                                             .ghost()
                                             .rounded_full()
                                             .p_0()
-                                            .w(px(38.0))
+                                            .w(icon_width)
                                             .h(px(38.0))
                                             .selected(repeat != Repeat::Off)
                                             .when(repeat != Repeat::Off, |b| {
@@ -414,7 +436,7 @@ impl DeezerApp {
                                     .ghost()
                                     .rounded_full()
                                     .p_0()
-                                    .w(px(38.0))
+                                    .w(icon_width)
                                     .h(px(38.0))
                                     .selected(lyrics_open)
                                     .disabled(self.playback.snap.current_track.is_none())
@@ -432,17 +454,15 @@ impl DeezerApp {
                                     .ghost()
                                     .rounded_full()
                                     .p_0()
-                                    .w(px(38.0))
+                                    .w(icon_width)
                                     .h(px(38.0))
-                                    .selected(self.queue_open && !lyrics_open)
-                                    .when(self.queue_open && !lyrics_open, |b| {
-                                        b.text_color(theme.primary)
-                                    })
+                                    .selected(self.queue_open)
+                                    .when(self.queue_open, |b| b.text_color(theme.primary))
                                     .child(Icon::new(LucideIcon::ListMusic).with_size(px(19.0)))
                                     .accessibility_label("Playback queue")
                                     .tooltip("Playback queue")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_queue();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_queue(window, cx);
                                         cx.notify();
                                     })),
                             )
@@ -451,7 +471,7 @@ impl DeezerApp {
                                     .ghost()
                                     .rounded_full()
                                     .p_0()
-                                    .w(px(if narrow { 30. } else { 38. }))
+                                    .w(icon_width)
                                     .h(px(38.))
                                     .selected(self.playback.equalizer.enabled)
                                     .when(self.playback.equalizer.enabled, |b| {
@@ -493,7 +513,7 @@ impl DeezerApp {
                                             .ghost()
                                             .rounded_full()
                                             .p_0()
-                                            .w(px(38.0))
+                                            .w(icon_width)
                                             .h(px(38.0))
                                             .child(Icon::new(volume_icon).with_size(px(19.0)))
                                             .accessibility_label(if is_muted {

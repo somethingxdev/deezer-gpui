@@ -12,7 +12,7 @@ const CATEGORIES: [(SearchKind, &str); 4] = [
     (SearchKind::Playlists, "playlist"),
 ];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SearchResults {
     pub query: String,
     pub tracks: Arc<Vec<Track>>,

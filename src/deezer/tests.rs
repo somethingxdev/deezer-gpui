@@ -12,7 +12,7 @@ use serde_json::json;
 use std::fs;
 
 #[allow(clippy::result_large_err)] // ureq's middleware signature fixes the error type.
-fn playback_client(responses: Vec<(&'static str, Value)>) -> DeezerClient {
+fn mock_client(responses: Vec<(&'static str, Value)>) -> DeezerClient {
     let responses = Mutex::new(responses.into_iter());
     let mut client = DeezerClient::new().unwrap();
     client.agent = ureq::AgentBuilder::new()
@@ -39,6 +39,169 @@ fn playback_client(responses: Vec<(&'static str, Value)>) -> DeezerClient {
     client
 }
 
+fn playlist_page(owner: u64, name: &str, count: usize) -> (&'static str, Value) {
+    (
+        "deezer.pagePlaylist",
+        json!({"results":{"DATA":{"PLAYLIST_ID":9,"PARENT_USER_ID":owner,"TITLE":name,"NB_SONG":count,"STATUS":1}}}),
+    )
+}
+
+fn songs(ids: &[u64]) -> (&'static str, Value) {
+    let data: Vec<_> = ids.iter().map(|id| json!({"SNG_ID":id})).collect();
+    (
+        "playlist.getSongs",
+        json!({"results":{"data":data,"total":ids.len()}}),
+    )
+}
+
+#[test]
+fn create_rename_and_add_verify_server_state() {
+    let client = mock_client(vec![
+        ("playlist.create", json!({"results":9})),
+        playlist_page(1, "New", 1),
+        songs(&[5]),
+        playlist_page(1, "New", 1),
+        ("playlist.update", json!({"results":true})),
+        playlist_page(1, "Mix", 1),
+        playlist_page(1, "Mix", 1),
+        songs(&[5]),
+        ("playlist.addSongs", json!({"results":true})),
+        songs(&[5, 7]),
+        playlist_page(1, "Mix", 2),
+        songs(&[5, 7]),
+    ]);
+    let created = client
+        .edit_playlist(
+            PlaylistEdit::Create {
+                title: " New ".into(),
+                track_id: Some(5),
+            },
+            || true,
+        )
+        .unwrap();
+    assert_eq!(created.summary.id, "9");
+    let saved = client
+        .edit_playlist(
+            PlaylistEdit::Rename {
+                id: "9".into(),
+                previous: "New".into(),
+                title: "Mix".into(),
+            },
+            || true,
+        )
+        .unwrap();
+    assert_eq!(saved.summary.title, "Mix");
+    let add = PlaylistEdit::Add {
+        id: "9".into(),
+        track_id: 7,
+    };
+    let saved = client.edit_playlist(add.clone(), || true).unwrap();
+    assert_eq!(saved.summary.track_count, 2);
+    assert_eq!(saved.tracks.unwrap()[1].id, "7");
+    assert!(
+        client
+            .edit_playlist(add, || true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("already")
+    );
+}
+
+#[test]
+fn playlist_edits_check_owner_session_and_ambiguous_responses() {
+    let add = PlaylistEdit::Add {
+        id: "9".into(),
+        track_id: 2,
+    };
+    let client = mock_client(vec![]);
+    assert!(client.edit_playlist(add.clone(), || false).is_err());
+    assert!(
+        client
+            .edit_playlist(
+                PlaylistEdit::Create {
+                    title: " ".into(),
+                    track_id: None
+                },
+                || true
+            )
+            .is_err()
+    );
+    let client = mock_client(vec![playlist_page(2, "Other", 1)]);
+    assert!(client.edit_playlist(add.clone(), || true).is_err());
+    let mut collab = playlist_page(2, "Shared", 1);
+    collab.1["results"]["DATA"]["STATUS"] = json!("2");
+    let client = mock_client(vec![
+        collab.clone(),
+        songs(&[1]),
+        ("playlist.addSongs", json!({"results":false})),
+    ]);
+    assert!(client.edit_playlist(add.clone(), || true).is_err());
+    for code in ["ERROR_DATA_EXISTS", "GATEWAY_ERROR"] {
+        let client = mock_client(vec![
+            collab.clone(),
+            songs(&[1]),
+            ("playlist.addSongs", json!({"error":{(code):true}})),
+        ]);
+        assert!(client.edit_playlist(add.clone(), || true).is_err());
+    }
+    let client = mock_client(vec![
+        collab,
+        songs(&[1]),
+        ("playlist.addSongs", json!({"results":true})),
+        songs(&[1]),
+    ]);
+    assert!(client.edit_playlist(add, || true).is_err());
+}
+
+#[test]
+fn row_edits_are_checked_against_the_full_displayed_order() {
+    let displayed: Arc<Vec<_>> = Arc::new(
+        [2, 4, 6]
+            .map(|id| parse_gw_track(&json!({"SNG_ID":id})).unwrap())
+            .into(),
+    );
+    let edit = |to| PlaylistEdit::ChangeRows {
+        id: "9".into(),
+        displayed: displayed.clone(),
+        from: 1,
+        to,
+    };
+    let client = mock_client(vec![
+        playlist_page(1, "Mix", 3),
+        songs(&[2, 6, 4]),
+        playlist_page(1, "Mix", 3),
+        songs(&[2, 4, 6]),
+        ("playlist.updateOrder", json!({"results":true})),
+        songs(&[4, 2, 6]),
+        playlist_page(1, "Mix", 3),
+        songs(&[2, 4, 6]),
+        ("playlist.deleteSongs", json!({"results":true})),
+        songs(&[2, 6]),
+    ]);
+    assert!(client.edit_playlist(edit(None), || true).is_err());
+    let moved = client.edit_playlist(edit(Some(0)), || true).unwrap();
+    assert_eq!(moved.tracks.unwrap()[0].id, "4");
+    let removed = client.edit_playlist(edit(None), || true).unwrap();
+    assert_eq!(removed.tracks.unwrap()[1].id, "6");
+    assert_eq!(displayed[1].id, "4");
+    let client = mock_client(vec![playlist_page(1, "Mix", 2), songs(&[4, 4])]);
+    let repeated = PlaylistEdit::ChangeRows {
+        id: "9".into(),
+        displayed: Arc::new(vec![displayed[1].clone(); 2]),
+        from: 1,
+        to: None,
+    };
+    assert!(
+        client
+            .edit_playlist(repeated, || true)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("more than once")
+    );
+}
+
 #[test]
 fn unavailable_edition_uses_matching_recording_before_preview() {
     let original = json!({"id":3891246,"readable":false,"isrc":"USEE10001295","duration":188,
@@ -54,7 +217,7 @@ fn unavailable_edition_uses_matching_recording_before_preview() {
         wrong[field] = value;
         assert_eq!(matching_edition(&original, &wrong), None);
     }
-    let client = playback_client(vec![
+    let client = mock_client(vec![
         ("song.getData", json!({"results":{"TRACK_TOKEN":"old"}})),
         (
             "media.deezer.com",
@@ -86,7 +249,7 @@ fn gateway_fallback_is_bounded_and_only_reports_the_final_failure() {
     let track = parse_gw_track(&json!({"SNG_ID":"1","FALLBACK":{"SNG_ID":"2"}})).unwrap();
     assert_eq!(track.fallback_id, Some(2));
     for preview in ["", "https://example.invalid/preview"] {
-        let client = playback_client(vec![
+        let client = mock_client(vec![
             ("song.getData", json!({"results":{}})),
             (
                 "song.getData",

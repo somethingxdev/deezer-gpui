@@ -10,9 +10,7 @@ use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -122,6 +120,7 @@ impl DeezerApp {
                     chip(("artist-tab", i), title, i == active).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.library.artist_tab = i;
+                            this.page_scroll = UniformListScrollHandle::new();
                             cx.notify();
                         },
                     ))
@@ -179,13 +178,7 @@ impl DeezerApp {
             };
         }
 
-        let mut content = v_flex()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .id(("artist-tab-view", active))
-            .gap_5()
-            .pb_8();
+        let mut content = v_flex().gap_5().pb_8();
         if active == OVERVIEW {
             let take = self.library.tracks.len().min(5);
             let latest = page.latest_release.as_ref();
@@ -392,7 +385,9 @@ impl DeezerApp {
             }
             content = content.child(about);
         }
-        shell.child(content).into_any_element()
+        shell
+            .child(self.scroll_page(("artist-tab-view", active), content))
+            .into_any_element()
     }
 
     fn artist_header(&self, id: u64, page: &ArtistPage, width: f32, cx: &Context<Self>) -> Div {
@@ -583,6 +578,7 @@ impl DeezerApp {
                         .icon(Glyph::ChevronRight)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.artist_tab = tab;
+                            this.page_scroll = UniformListScrollHandle::new();
                             cx.notify();
                         })),
                 )
@@ -671,6 +667,7 @@ impl DeezerApp {
                     chip(("albums", i), label, self.library.artist_album_filter == i).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.library.artist_album_filter = i;
+                            this.page_scroll = UniformListScrollHandle::new();
                             this.refresh_artist_albums();
                             cx.notify();
                         }),
@@ -730,6 +727,10 @@ impl DeezerApp {
                 .collect()
             }),
         );
-        div().flex_1().min_h_0().pb_4().child(grid.size_full())
+        div()
+            .flex_1()
+            .min_h_0()
+            .pb_4()
+            .child(grid.track_scroll(&self.page_scroll).size_full())
     }
 }

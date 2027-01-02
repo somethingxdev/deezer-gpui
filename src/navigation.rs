@@ -91,6 +91,7 @@ impl DeezerApp {
 
     pub(crate) fn load_section(&mut self, section: NavSection) {
         self.navigation.cancel();
+        self.page_scroll = gpui_kit::UniformListScrollHandle::new();
         let leaving_search = !matches!(section, NavSection::Search(..));
         self.library.active_section = section;
         let retry = self.library.status_error.take().is_some();
@@ -104,7 +105,7 @@ impl DeezerApp {
         self.library.artist_album_indices.clear();
         self.library.is_loading_tracks = false;
         if leaving_search && !self.library.search.query.is_empty() {
-            self.library.search = SearchResults::default();
+            self.library.search = Arc::default();
         }
 
         match &self.library.active_section {
@@ -114,7 +115,7 @@ impl DeezerApp {
                 }
                 return;
             }
-            NavSection::Search(..) => self.library.search = SearchResults::default(),
+            NavSection::Search(..) => self.library.search = Arc::default(),
             NavSection::PickArtists(..) => {
                 self.library.picker.results.clear();
                 self.library.picker.reviewing = false;
@@ -285,7 +286,7 @@ impl DeezerApp {
             }
             Ok(Page::Suggestions(items)) => self.library.picker.results = items,
             Ok(Page::Search(kind, results)) => {
-                self.library.search.replace(kind, *results);
+                Arc::make_mut(&mut self.library.search).replace(kind, *results);
                 if matches!(
                     self.library.active_section,
                     NavSection::Search(_, SearchKind::All | SearchKind::Tracks)

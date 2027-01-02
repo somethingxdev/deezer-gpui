@@ -1,4 +1,4 @@
-use super::{GUTTER, QUEUE, RAIL, SIDEBAR, heading, reezer_heart, render_cover_art};
+use super::{GUTTER, RAIL, SIDEBAR, heading, reezer_heart, render_cover_art};
 use crate::{DeezerApp, NavSection};
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
@@ -304,14 +304,7 @@ impl DeezerApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let available = f32::from(window.viewport_size().width) - self.sidebar_width(window);
-        let overlay = available < QUEUE + 656.;
-        let width = available
-            - if self.queue_open && !overlay {
-                QUEUE
-            } else {
-                0.
-            };
+        let width = f32::from(window.viewport_size().width) - self.sidebar_width(window);
         let content_w = width - GUTTER * 2.;
         let short = window.viewport_size().height < px(690.);
         let body = match &self.library.active_section {
@@ -330,43 +323,35 @@ impl DeezerApp {
                 .render_tracklist_view(content_w, short, cx)
                 .into_any_element(),
         };
-        let queue_panel = self.queue_open.then(|| self.render_queue(cx));
         let t = cx.theme();
-        h_flex()
-            .size_full()
-            .items_stretch()
-            .relative()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .bg(t.background)
-                    .overflow_hidden()
-                    .when(
-                        !matches!(self.library.active_section, NavSection::PickArtists(..)),
-                        |el| el.child(self.top_bar(width, cx)),
-                    )
-                    .when_some(
-                        self.library
-                            .status_error
-                            .clone()
-                            .or_else(|| self.playback.snap.error.clone()),
-                        |el, err| {
-                            el.child(
-                                div()
-                                    .mx(px(GUTTER))
-                                    .mb_2()
-                                    .child(Alert::error("status-error", err).small()),
-                            )
-                        },
-                    )
-                    .child(body),
-            )
-            .when_some(queue_panel, |el, panel| {
-                el.child(panel.when(overlay, |p| p.absolute().right_0().top_0().occlude()))
-            })
+        h_flex().size_full().items_stretch().relative().child(
+            v_flex()
+                .flex_1()
+                .h_full()
+                .min_w_0()
+                .min_h_0()
+                .bg(t.background)
+                .overflow_hidden()
+                .when(
+                    !matches!(self.library.active_section, NavSection::PickArtists(..)),
+                    |el| el.child(self.top_bar(width, cx)),
+                )
+                .when_some(
+                    self.library
+                        .status_error
+                        .clone()
+                        .or_else(|| self.playback.snap.error.clone()),
+                    |el, err| {
+                        el.child(
+                            div()
+                                .mx(px(GUTTER))
+                                .mb_2()
+                                .child(Alert::error("status-error", err).small()),
+                        )
+                    },
+                )
+                .child(body),
+        )
     }
 
     fn theme_toggle_button(
@@ -502,6 +487,7 @@ impl DeezerApp {
                                 .tooltip("Refresh")
                                 .disabled(
                                     self.library.loading_playlists
+                                        || self.library.saving_playlist
                                         || self.library.is_loading_tracks,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {

@@ -6,6 +6,7 @@ mod equalizer;
 mod home;
 mod lyrics;
 mod player;
+mod playlist;
 mod queue;
 mod search;
 mod shortcuts;
@@ -38,7 +39,6 @@ const DISPLAY_FONT: &str = if cfg!(target_os = "windows") {
 const GUTTER: f32 = 32.;
 const SIDEBAR: f32 = 236.;
 const RAIL: f32 = 68.;
-const QUEUE: f32 = 320.;
 pub(crate) const PLAYER_HEIGHT: f32 = 92.;
 
 pub(super) fn apply_theme(light: bool, cx: &mut App) {
@@ -118,6 +118,7 @@ pub(super) fn apply_theme(light: bool, cx: &mut App) {
         theme.font_size = px(16.);
         theme.radius = px(10.);
         theme.radius_lg = px(18.);
+        theme.sheet.margin_top = px(0.);
     });
 }
 
@@ -381,6 +382,19 @@ pub(super) struct Cover {
 }
 
 impl DeezerApp {
+    fn scroll_page(&self, id: impl Into<ElementId>, content: Div) -> impl IntoElement {
+        use gpui_kit::component::scroll::ScrollableElement as _;
+        let handle = self.page_scroll.0.borrow().base_handle.clone();
+        div()
+            .id(id)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+            .child(content)
+            .vertical_scrollbar(&handle)
+    }
+
     pub(super) fn thumbnail(&self, key: &str, cx: &Context<Self>) -> Cover {
         if key.is_empty() {
             return Cover::default();
@@ -478,7 +492,7 @@ impl DeezerApp {
                 .as_ref()
                 .is_some_and(|t| t.id == track.id)
         };
-        let playing = self.playback.snap.is_playing || self.playback.flow_refill.waiting;
+        let playing = is_current && self.playback.snap.is_playing;
         let album_page = matches!(self.library.active_section, NavSection::Album(..));
         let dur = format_mm_ss(track.duration_secs);
         let is_liked = self.is_track_liked(&track.id);
@@ -601,19 +615,18 @@ impl DeezerApp {
                     .justify_center()
                     .text_sm()
                     .text_color(if is_current { primary } else { muted_fg })
-                    .child(if is_current && playing {
-                        Icon::new(LucideIcon::AudioLines)
-                            .with_size(px(18.))
-                            .into_any_element()
+                    .child(if album_page && playing {
+                        playing_bars(primary, cx)
                     } else {
                         (ix + 1).to_string().into_any_element()
                     }),
             )
             .when(!album_page, |el| {
-                el.child(render_cover_art(
+                el.child(render_track_cover(
                     self.thumbnail(&track.cover_id, cx),
                     if cols.separate_artist { 40. } else { 44. },
                     6.,
+                    playing,
                     cx,
                 ))
             })
@@ -687,7 +700,7 @@ impl DeezerApp {
             .when(cols.show_popularity, |row| {
                 row.child(popularity_bars(track.rank, cx))
             })
-            .child(self.track_actions(track.clone(), None, cx))
+            .child(self.track_actions(track.clone(), None, Some(ix), cx))
     }
 }
 
@@ -786,12 +799,54 @@ pub(super) fn render_round_avatar(cover: Cover, name: &str, size_px: f32) -> imp
 
 /// Renders square cover artwork with matching rounding on both container and `img`
 /// (GPUI's `overflow_hidden` clips rectangularly, so `img` must carry its own `rounded`).
-pub(super) fn render_cover_art(
+fn playing_bars(color: Hsla, cx: &App) -> AnyElement {
+    let bars = h_flex().h(px(20.)).items_end().gap(px(2.));
+    let draw = move |row: Div, phase: f32| {
+        row.children([2., 3., 2., 4.].into_iter().enumerate().map(|(i, speed)| {
+            let wave = (phase * std::f32::consts::TAU * speed + i as f32 * 1.8).sin();
+            div()
+                .w(px(3.))
+                .h(px(12. + 7. * wave))
+                .rounded_full()
+                .bg(color)
+        }))
+    };
+    if cx.reduce_motion() {
+        return draw(bars, 0.).into_any_element();
+    }
+    bars.with_animation(
+        "playing-bars",
+        Animation::new(Duration::from_secs(2))
+            .repeat()
+            .with_max_fps(24.),
+        draw,
+    )
+    .into_any_element()
+}
+
+pub(super) fn render_track_cover(
     cover: Cover,
-    size_px: f32,
-    radius_px: f32,
+    size: f32,
+    radius: f32,
+    playing: bool,
     cx: &App,
-) -> impl IntoElement {
+) -> Div {
+    render_cover_art(cover, size, radius, cx).when(playing, |art| {
+        art.child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius))
+                .bg(black().opacity(0.52))
+                .child(playing_bars(white(), cx)),
+        )
+    })
+}
+
+pub(super) fn render_cover_art(cover: Cover, size_px: f32, radius_px: f32, cx: &App) -> Div {
     let theme = cx.theme();
     let has_img = cover.path.is_some();
     let placeholder_color = theme.muted_foreground;

@@ -35,7 +35,7 @@ use crate::state::{
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::{
-    ActiveTheme as _, h_flex,
+    ActiveTheme as _, WindowExt as _, h_flex,
     input::{InputEvent, InputState},
     slider::{SliderEvent, SliderState},
     v_flex,
@@ -78,6 +78,10 @@ enum BackendEvent {
         epoch: u64,
         playlists: Result<Vec<PlaylistSummary>, String>,
         cached: bool,
+    },
+    PlaylistSaved {
+        epoch: u64,
+        result: Result<deezer::PlaylistSaved, String>,
     },
     HomeFeedLoaded {
         epoch: u64,
@@ -176,6 +180,7 @@ pub(crate) struct DeezerApp {
     pub(crate) sidebar_collapsed: bool,
     pub(crate) queue_open: bool,
     pub(crate) queue_scroll: UniformListScrollHandle,
+    pub(crate) page_scroll: UniformListScrollHandle,
     pub(crate) arl_input: Entity<InputState>,
     pub(crate) search_input: Entity<InputState>,
     pub(crate) artist_input: Entity<InputState>,
@@ -371,9 +376,10 @@ impl DeezerApp {
             window,
             |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    let next = state.read(cx).value().trim().to_lowercase();
+                    let next = state.read(cx).value().to_string();
                     if this.library.track_filter != next {
                         this.library.track_filter = next;
+                        this.page_scroll = UniformListScrollHandle::new();
                         this.refresh_track_filter();
                         cx.notify();
                     }
@@ -540,6 +546,7 @@ impl DeezerApp {
             sidebar_collapsed: false,
             queue_open: false,
             queue_scroll: UniformListScrollHandle::new(),
+            page_scroll: UniformListScrollHandle::new(),
             arl_input,
             search_input,
             artist_input,
@@ -640,6 +647,14 @@ impl DeezerApp {
                 if let Some(arl) = arl {
                     self.start_arl_login(arl, true, cx);
                 }
+                true
+            }
+            BackendEvent::PlaylistSaved { epoch, result } => {
+                if epoch != self.playback.queue.auth_epoch() {
+                    return false;
+                }
+                self.library.saving_playlist = false;
+                self.playlist_saved(result, window, cx);
                 true
             }
             BackendEvent::PlaylistsLoaded {
@@ -1307,7 +1322,7 @@ impl DeezerApp {
     }
 
     fn load_playlists(&mut self) {
-        if self.library.loading_playlists {
+        if self.library.loading_playlists || self.library.saving_playlist {
             return;
         }
         self.library.loading_playlists = true;
@@ -1378,9 +1393,7 @@ impl DeezerApp {
             }
             return;
         }
-        self.library
-            .nav_back
-            .push(self.library.active_section.clone());
+        self.library.nav_back.push(self.current_view());
         if self.library.nav_back.len() > 32 {
             self.library.nav_back.remove(0);
         }
@@ -1388,21 +1401,42 @@ impl DeezerApp {
         self.load_section(section);
     }
 
+    fn current_view(&self) -> state::HistoryEntry {
+        self.library
+            .history_entry(self.page_scroll.0.borrow().base_handle.offset().y.into())
+    }
+
+    fn restore_view(&mut self, view: state::HistoryEntry) {
+        if let Some(search) = view.search
+            && search.query != self.library.search.query
+        {
+            self.library.search = search;
+        }
+        self.load_section(view.section);
+        self.library.track_filter = view.filter;
+        self.refresh_track_filter();
+        self.library.artist_tab = view.artist_tab;
+        self.library.artist_album_filter = view.album_filter;
+        self.library.artist_album_sort_newest = view.newest;
+        self.library.channel_offsets = view.channel_offsets;
+        self.page_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(view.offset)));
+    }
+
     pub(crate) fn go_back(&mut self) {
         if let Some(prev) = self.library.nav_back.pop() {
-            self.library
-                .nav_forward
-                .push(self.library.active_section.clone());
-            self.load_section(prev);
+            self.library.nav_forward.push(self.current_view());
+            self.restore_view(prev);
         }
     }
 
     pub(crate) fn go_forward(&mut self) {
         if let Some(next) = self.library.nav_forward.pop() {
-            self.library
-                .nav_back
-                .push(self.library.active_section.clone());
-            self.load_section(next);
+            self.library.nav_back.push(self.current_view());
+            self.restore_view(next);
         }
     }
 
@@ -1728,9 +1762,15 @@ impl DeezerApp {
             ..Default::default()
         };
         self.library = LibraryState::default();
+        self.page_scroll = UniformListScrollHandle::new();
         self.navigation.cancel();
         self.library_request.invalidate();
+        window.close_all_dialogs(cx);
+        if self.queue_open {
+            window.close_sheet(cx);
+        }
         self.queue_open = false;
+        self.queue_scroll = UniformListScrollHandle::new();
         self.image_cache
             .update(cx, |cache, cx| cache.clear(window, cx));
         self.sync_media_controls();
@@ -1887,7 +1927,10 @@ impl DeezerApp {
         summary: PlaylistSummary,
         cx: &mut Context<Self>,
     ) {
-        if summary.id.is_empty() || self.is_playlist_owned(&summary.id) {
+        if self.library.saving_playlist
+            || summary.id.is_empty()
+            || self.is_playlist_owned(&summary.id)
+        {
             return;
         }
         let liked = !self.is_playlist_liked(&summary.id);
@@ -2105,10 +2148,11 @@ impl Render for Pane {
             .update(cx, |app, cx| {
                 if matches!(self.kind, PaneKind::Content)
                     && std::mem::take(&mut app.library.reset_track_filter_input)
-                    && !app.track_filter_input.read(cx).value().is_empty()
+                    && app.track_filter_input.read(cx).value().as_ref() != app.library.track_filter
                 {
-                    app.track_filter_input
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    app.track_filter_input.update(cx, |input, cx| {
+                        input.set_value(app.library.track_filter.clone(), window, cx)
+                    });
                 }
                 match self.kind {
                     PaneKind::Sidebar => app.render_sidebar(window, cx).into_any_element(),

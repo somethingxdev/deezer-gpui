@@ -9,9 +9,7 @@ use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -400,28 +398,27 @@ impl DeezerApp {
                 })
                 .child(body)
         });
-        v_flex()
-            .id(scroll_id)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scrollbar()
-            .px(px(GUTTER))
-            .pt_2()
-            .pb_8()
-            .gap_8()
-            .child(top.flex_shrink_0())
-            .when(feed.is_empty() && busy, |el| {
-                el.child(loading(
-                    if home {
-                        "Finding recommendations…"
-                    } else {
-                        "Loading music…"
-                    },
-                    cx,
-                ))
-            })
-            .children(shelves)
-            .into_any_element()
+        self.scroll_page(
+            scroll_id,
+            v_flex()
+                .px(px(GUTTER))
+                .pt_2()
+                .pb_8()
+                .gap_8()
+                .child(top.flex_shrink_0())
+                .when(feed.is_empty() && busy, |el| {
+                    el.child(loading(
+                        if home {
+                            "Finding recommendations…"
+                        } else {
+                            "Loading music…"
+                        },
+                        cx,
+                    ))
+                })
+                .children(shelves),
+        )
+        .into_any_element()
     }
 
     fn featured_card(&self, card: &HomeCard, width: f32, cx: &Context<Self>) -> Div {
@@ -736,7 +733,7 @@ impl DeezerApp {
                     .current_track
                     .as_ref()
                     .is_some_and(|t| t.id == track.id),
-                Some(self.track_actions(track, None, cx)),
+                Some(self.track_actions(track, None, None, cx)),
                 None,
             ),
             other => (false, None, Some(other)),
@@ -773,7 +770,13 @@ impl DeezerApp {
                 }
                 cx.notify();
             }))
-            .child(render_cover_art(cover, 52., 8., cx))
+            .child(super::render_track_cover(
+                cover,
+                52.,
+                8.,
+                current && self.playback.snap.is_playing,
+                cx,
+            ))
             .child(
                 v_flex()
                     .flex_1()
@@ -942,7 +945,10 @@ impl DeezerApp {
                 .collect()
             }),
         );
-        div().flex_1().min_h_0().child(grid.size_full())
+        div()
+            .flex_1()
+            .min_h_0()
+            .child(grid.track_scroll(&self.page_scroll).size_full())
     }
 
     pub(super) fn render_library_grid_view(
@@ -984,6 +990,25 @@ impl DeezerApp {
                                 .child(count.to_string()),
                         )
                     })
+                    .when(
+                        self.library.active_section == NavSection::Playlists,
+                        |row| {
+                            row.child(
+                                Button::new("new-playlist")
+                                    .ml_auto()
+                                    .primary()
+                                    .rounded_full()
+                                    .px_4()
+                                    .h(px(38.))
+                                    .icon(Glyph::Plus)
+                                    .label("New playlist")
+                                    .disabled(busy || self.library.saving_playlist)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.playlist_name(None, None, window, cx);
+                                    })),
+                            )
+                        },
+                    )
                     .when(self.library.active_section == NavSection::Artists, |row| {
                         row.child(
                             Button::new("add-artists")
@@ -1042,8 +1067,8 @@ impl DeezerApp {
                     }
                     el.child(empty_state(
                         icon,
-                        "Nothing here yet",
-                        "Heart the music you like and it will appear here.",
+                        "No playlists yet",
+                        "Choose New playlist or save one from Deezer.",
                         cx,
                     ))
                 },

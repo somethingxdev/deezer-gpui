@@ -307,23 +307,12 @@ fn open_source(
     cancel: &CancelToken,
 ) -> Result<(Arc<ProgressiveInner>, SymphoniaTrackDecoder), String> {
     let started = Instant::now();
-    let resp = agent
-        .get(url)
-        .set("Accept-Encoding", "identity")
-        .call()
-        .map_err(|error| match error.into_response() {
-            Some(r) => format!("Failed to open audio stream (HTTP {}).", r.status()),
-            None => "Network error opening audio stream.".into(),
-        })?;
+    let reader = super::stream::StreamReader::open(agent, url, || cancel.is_cancelled())?;
     if cancel.is_cancelled() {
         return Err("Cancelled".into());
     }
     let headers_ms = started.elapsed().as_millis();
-    let content_len = resp
-        .header("content-length")
-        .and_then(|v| v.parse::<u64>().ok());
-    let buf = ProgressiveInner::new(content_len)
-        .map_err(|e| format!("Failed to create temporary buffer: {e}"))?;
+    let buf = reader.buffer.clone();
     cancel.attach(buf.clone());
     if cancel.is_cancelled() {
         return Err("Cancelled".into());
@@ -333,7 +322,7 @@ fn open_source(
     if let Err(e) = thread::Builder::new()
         .name("deezer-stream-dl".into())
         .spawn(move || {
-            pump_stream(resp.into_reader(), enc_track_id.as_deref(), buf_producer);
+            pump_stream(reader, enc_track_id.as_deref(), buf_producer);
         })
     {
         buf.cancel();
