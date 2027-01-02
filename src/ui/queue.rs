@@ -222,6 +222,15 @@ impl DeezerApp {
         }
     }
 
+    pub(super) fn play_suggestion(&mut self, track: Track) {
+        self.cancel_flow_start();
+        if let Some((id, track)) =
+            self.edit_queue(|q| q.insert_next(track).or_else(|| q.next_track()))
+        {
+            self.dispatch_play(id, track);
+        }
+    }
+
     fn add_to_queue(&mut self, track: Track) {
         self.cancel_flow_start();
         if let Some((id, track)) = self.edit_queue(|q| q.append(track)) {

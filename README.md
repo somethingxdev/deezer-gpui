@@ -81,7 +81,7 @@ Preferences, cached artwork, library pages, logs and any saved queue remain on y
 |---|---|
 | Space | Play, pause or retry after a playback error |
 | Ctrl+← / Ctrl+→ | Previous or next track. After four seconds, Ctrl+← restarts the current track. |
-| Ctrl+F | Focus search, then press Enter to search |
+| Ctrl+F | Focus search. Use ↑ / ↓ and Enter to play a suggestion, or press Enter directly for all results. |
 | Ctrl+P | Switch between Now Playing and the library |
 | Ctrl+I | Open or focus the mini player |
 | Ctrl+L | Show lyrics or switch back to the cover |
@@ -98,6 +98,8 @@ These shortcuts apply in the main window, except when typing or using a menu. In
 <details>
 <summary>Playback tips</summary>
 
+- **Track suggestions:** after two characters and a short pause, Reezer sends the query to Deezer for up to five track matches. Click a suggestion to play it and keep the rest of the queue. Esc dismisses the suggestions.
+- **History:** open **History** in the sidebar to read up to 100 recent tracks from Deezer. Refresh to check for updates. Deezer decides which plays appear here. Reezer keeps no separate listening log.
 - **Queue:** open a track’s `…` menu. **Play next** puts it after the current song. **Add to queue** puts it last, even with shuffle on. Adding to an empty queue leaves playback paused.
 - **Player controls:** open `…` on the right of the bottom bar for shuffle, repeat, EQ and quality. The queue opens over the page. Press Esc to close it. Moving bars mark the current track.
 - **Playlists:** click `+` beside the current song or choose **Add to playlist…** from `…`. Search your playlists and shared collaborative playlists, or create a private one with the song. Reezer checks for duplicates and reads the playlist back from Deezer after saving.

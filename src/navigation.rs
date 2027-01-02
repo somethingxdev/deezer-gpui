@@ -4,7 +4,7 @@ use crate::deezer::{
 };
 use crate::storage::{self, CacheRequest};
 use crate::{BackendEvent, DeezerApp, NavSection};
-use gpui_kit::Context;
+use gpui_kit::{App, Context};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -44,6 +44,57 @@ impl Navigation {
 }
 
 impl DeezerApp {
+    pub(crate) fn suggest_tracks(&mut self, query: &str, cx: &mut Context<Self>) {
+        let suggestions = &mut self.library.suggestions;
+        suggestions.reset(query);
+        App::notify(cx, self.content.entity_id());
+        if !suggestions.loading {
+            return;
+        }
+        let request = suggestions.requests.request.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(180))
+                .await;
+            if request.current() {
+                let _ = this.update(cx, |app, cx| app.fetch_suggestions(cx));
+            }
+        })
+        .detach();
+    }
+
+    fn fetch_suggestions(&mut self, cx: &mut Context<Self>) {
+        let suggestions = &mut self.library.suggestions;
+        let Some(request) = suggestions.requests.start() else {
+            return;
+        };
+        let query = suggestions.query.clone();
+        let client = self.client.clone();
+        let epoch = self.playback.queue.auth_epoch();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.track_suggestions(&query) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if epoch != app.playback.queue.auth_epoch() {
+                    return;
+                }
+                let suggestions = &mut app.library.suggestions;
+                suggestions.requests.running -= 1;
+                if suggestions.requests.pending {
+                    app.fetch_suggestions(cx);
+                } else if request.current() {
+                    suggestions.loading = false;
+                    suggestions.failed = result.is_err();
+                    suggestions.tracks = result.unwrap_or_default();
+                    App::notify(cx, app.content.entity_id());
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn set_tracklist(&mut self, tracks: Arc<Vec<Track>>) {
         self.library.tracklist_seconds = tracks.iter().map(|t| u64::from(t.duration_secs)).sum();
         self.library.tracks = tracks;
@@ -90,6 +141,7 @@ impl DeezerApp {
     }
 
     pub(crate) fn load_section(&mut self, section: NavSection) {
+        self.library.suggestions.reset("");
         self.navigation.cancel();
         self.page_scroll = gpui_kit::UniformListScrollHandle::new();
         let leaving_search = !matches!(section, NavSection::Search(..));
@@ -342,6 +394,7 @@ fn fetch_page(
         }
         NavSection::Channel(path, _) => return client.get_channel(path).map(Page::Channel),
         NavSection::Loved => client.get_loved_tracks(current),
+        NavSection::History => client.listening_history(),
         NavSection::Playlist(id, _) => client.get_playlist_tracks(id, current),
         NavSection::Album(id, title, cover) => client.get_album_tracks(*id, title, cover, current),
         NavSection::SmartTracklist(id, _) => client.get_smart_tracklist_tracks(id),
@@ -351,6 +404,25 @@ fn fetch_page(
         NavSection::Home | NavSection::Playlists => unreachable!("handled in load_section"),
     }?;
     Ok(Page::Tracks(tracks.into()))
+}
+
+#[test]
+fn suggestions_follow_the_latest_query_and_reset_keyboard_selection() {
+    let mut hints = crate::state::Suggestions::default();
+    hints.reset(" ы ");
+    assert!(!hints.loading);
+    hints.reset(" лун ");
+    assert_eq!(hints.query, "лун");
+    let old = hints.requests.start().unwrap();
+    hints.reset("луна");
+    assert!(!old.current());
+    hints.tracks = vec![Track::default(); 2];
+    hints.step(false);
+    assert_eq!(hints.selected, Some(1));
+    hints.step(true);
+    assert_eq!(hints.selected, Some(0));
+    hints.reset("");
+    assert!(!hints.loading && hints.tracks.is_empty() && hints.selected.is_none());
 }
 
 #[test]

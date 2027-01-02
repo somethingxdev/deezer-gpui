@@ -22,8 +22,8 @@ mod webview_login;
 use crate::audio::{AudioController, PlaybackSnapshot};
 use crate::covers::{CoverFetchTracker, CoverImageCache, MAX_COVERS_IN_FLIGHT};
 use crate::deezer::{
-    AlbumSummary, ArtistSummary, DeezerClient, HomeFeed, PlaylistSummary, SearchKind, StreamInfo,
-    Track, UserSession,
+    AlbumSummary, ArtistSummary, DeezerClient, HomeFeed, PlaylistSummary, StreamInfo, Track,
+    UserSession,
 };
 use crate::media::{MediaAction, MediaControls};
 use crate::platform::{CRED_URL, CredOp, GpuiCredBackend, process_credential_ops};
@@ -376,11 +376,17 @@ impl DeezerApp {
         subs.push(cx.subscribe_in(
             &search_input,
             window,
-            |this, state, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let q = state.read(cx).value().to_string();
-                    this.start_search(q, cx);
+            |this, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change | InputEvent::Focus
+                    if this.auth.session.is_some() && state.focus_handle(cx).is_focused(window) =>
+                {
+                    this.suggest_tracks(&state.read(cx).value(), cx);
                 }
+                InputEvent::Blur => this.suggest_tracks("", cx),
+                InputEvent::PressEnter { .. } => {
+                    this.submit_search(this.library.suggestions.selected, window, cx);
+                }
+                _ => {}
             },
         ));
 
@@ -1539,15 +1545,6 @@ impl DeezerApp {
         App::notify(cx, self.player.entity_id());
     }
 
-    pub(crate) fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
-        let q = query.trim().to_string();
-        if q.is_empty() {
-            return;
-        }
-        self.navigate_to(NavSection::Search(q, SearchKind::All));
-        cx.notify();
-    }
-
     pub(crate) fn ensure_cover_key(&mut self, cover_key: &str) {
         if self.covers.contains_key(cover_key) {
             return;
@@ -1788,6 +1785,7 @@ impl DeezerApp {
             },
             ..Default::default()
         };
+        self.library.suggestions.requests.cancel();
         self.library = LibraryState::default();
         self.page_scroll = UniformListScrollHandle::new();
         self.navigation.cancel();

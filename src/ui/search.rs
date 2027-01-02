@@ -5,7 +5,7 @@ use crate::deezer::{SearchKind, SearchResults};
 use crate::{DeezerApp, NavSection};
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -49,6 +49,140 @@ fn best_match(results: &SearchResults) -> Option<SearchKind> {
 }
 
 impl DeezerApp {
+    pub(crate) fn submit_search(
+        &mut self,
+        selected: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = self.search_input.read(cx).value().trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        let suggestions = &self.library.suggestions;
+        if let Some(i) = selected {
+            if suggestions.query != query {
+                return;
+            }
+            let Some(track) = suggestions.tracks.get(i).cloned() else {
+                return;
+            };
+            self.play_suggestion(track);
+        } else {
+            self.navigate_to(NavSection::Search(query, All));
+        }
+        self.library.suggestions.reset("");
+        window.blur(cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_suggestions(&self, cx: &Context<Self>) -> Div {
+        let state = &self.library.suggestions;
+        let theme = cx.theme();
+        let hover = theme.list_hover;
+        let muted = theme.muted_foreground;
+        let primary = theme.primary;
+        let mut menu = v_flex()
+            .absolute()
+            .top(px(46.))
+            .left_0()
+            .w_full()
+            .occlude()
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(14.))
+            .shadow_lg()
+            .p_1p5()
+            .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                w.prevent_default();
+                cx.stop_propagation();
+            });
+        if state.tracks.is_empty() {
+            let label = if state.loading {
+                "Searching Deezer…"
+            } else if state.failed {
+                "Track suggestions unavailable"
+            } else {
+                "No matching tracks"
+            };
+            menu = menu.child(div().p_3().text_sm().text_color(muted).child(label));
+        }
+        for (i, track) in state.tracks.iter().enumerate() {
+            let selected = state.selected == Some(i);
+            menu = menu.child(
+                h_flex()
+                    .id(("suggestion", i))
+                    .items_center()
+                    .gap_3()
+                    .h(px(56.))
+                    .px_2()
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .aria_label(format!("Play {} by {}", track.title, track.artist))
+                    .when(selected, |row| {
+                        row.bg(theme.list_active).text_color(primary)
+                    })
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _, w, cx| this.submit_search(Some(i), w, cx)))
+                    .child(render_cover_art(
+                        self.thumbnail(&track.cover_id, cx),
+                        40.,
+                        6.,
+                        cx,
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(track.artist.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(super::format_mm_ss(track.duration_secs)),
+                    )
+                    .child(Icon::new(Glyph::Play).small()),
+            );
+        }
+        menu.child(
+            h_flex()
+                .id("all-search-results")
+                .items_center()
+                .gap_3()
+                .px_3()
+                .h(px(40.))
+                .rounded(px(9.))
+                .cursor_pointer()
+                .text_sm()
+                .hover(move |row| row.bg(hover))
+                .on_click(cx.listener(|this, _, w, cx| this.submit_search(None, w, cx)))
+                .child(Icon::new(Glyph::Search).small())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("All results for “{}”", state.query)),
+                )
+                .child(Icon::new(Glyph::CornerDownLeft).small().text_color(muted)),
+        )
+    }
+
     pub(super) fn render_search(
         &self,
         query: String,

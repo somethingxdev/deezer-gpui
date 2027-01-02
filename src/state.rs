@@ -15,6 +15,7 @@ pub(crate) enum NavSection {
     Home,
     Channel(String, String),
     Loved,
+    History,
     Playlists,
     Albums,
     Artists,
@@ -91,7 +92,45 @@ pub(crate) struct HistoryEntry {
     pub channel_offsets: FxHashMap<usize, usize>,
 }
 
+#[derive(Default)]
+pub(crate) struct Suggestions {
+    pub requests: crate::navigation::Navigation,
+    pub query: String,
+    pub tracks: Vec<Track>,
+    pub selected: Option<usize>,
+    pub loading: bool,
+    pub failed: bool,
+}
+
+impl Suggestions {
+    pub fn reset(&mut self, query: &str) {
+        self.requests.cancel();
+        self.query.clear();
+        self.tracks.clear();
+        self.selected = None;
+        self.failed = false;
+        let q = query.trim();
+        self.loading = q.chars().nth(1).is_some();
+        if self.loading {
+            self.query.push_str(q);
+        }
+    }
+
+    pub fn step(&mut self, down: bool) {
+        let count = self.tracks.len();
+        if count > 0 {
+            self.selected = Some(match (self.selected, down) {
+                (Some(i), true) => (i + 1) % count,
+                (Some(i), false) => (i + count - 1) % count,
+                (None, true) => 0,
+                (None, false) => count - 1,
+            });
+        }
+    }
+}
+
 pub(crate) struct LibraryState {
+    pub suggestions: Suggestions,
     pub(crate) active_section: NavSection,
     pub(crate) nav_back: Vec<HistoryEntry>,
     pub(crate) nav_forward: Vec<HistoryEntry>,
@@ -132,6 +171,7 @@ impl Default for LibraryState {
     fn default() -> Self {
         Self {
             active_section: NavSection::Home,
+            suggestions: Suggestions::default(),
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             home_feed: HomeFeed {

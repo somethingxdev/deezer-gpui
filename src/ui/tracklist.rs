@@ -93,6 +93,7 @@ impl DeezerApp {
         let is_playlist = matches!(self.library.active_section, NavSection::Playlist(..));
         let (kind, fallback_title) = match &self.library.active_section {
             NavSection::Loved => ("Library", "Favorite Tracks"),
+            NavSection::History => ("Deezer", "Listening history"),
             NavSection::Playlist(id, title) => {
                 if let Some(p) = self.library.playlists.iter().find(|p| &p.id == id) {
                     if !p.cover_key.is_empty() {
@@ -154,7 +155,11 @@ impl DeezerApp {
         } else {
             format::details([
                 format::tracks(count as u64),
-                duration(self.library.tracklist_seconds),
+                if self.library.active_section == NavSection::History {
+                    "Most recent first".into()
+                } else {
+                    duration(self.library.tracklist_seconds)
+                },
                 info.filter(|m| m.fans > 0)
                     .map(|m| format::fans(m.fans))
                     .unwrap_or_default(),
@@ -653,7 +658,9 @@ impl DeezerApp {
                     el.child(empty_state(
                         Glyph::Music,
                         "No tracks here yet",
-                        if is_playlist {
+                        if self.library.active_section == NavSection::History {
+                            "Deezer hasn’t returned any recently played tracks."
+                        } else if is_playlist {
                             "Use Add to playlist in a track’s menu to add music."
                         } else {
                             "Heart your favorite tracks and they will appear in your library."
@@ -682,7 +689,9 @@ impl DeezerApp {
         let cols = TrackRowCols {
             separate_artist: width >= 780. && !album_page,
             show_album: width >= 680. && !album_page,
-            show_added: width >= 960. && has_added,
+            show_added: width >= 960.
+                && has_added
+                && self.library.active_section != NavSection::History,
             show_popularity: width >= 1040. && has_pop,
         };
         let row_count = filtered

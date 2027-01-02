@@ -318,6 +318,17 @@ impl DeezerClient {
         self.get_playlist_tracks(&loved_id, current)
     }
 
+    pub fn listening_history(&self) -> Result<Vec<Track>> {
+        let page = self.gw_call("user.getSongsHistory", json!({"start":0, "nb":100}))?;
+        let rows = page["data"]
+            .as_array()
+            .context("Deezer history unavailable")?;
+        rows.iter()
+            .filter(|row| row["__TYPE__"].as_str().is_none_or(|kind| kind == "song"))
+            .map(|row| parse_gw_song(row).context("Invalid track in Deezer history"))
+            .collect()
+    }
+
     pub fn get_favorite_track_ids(&self) -> Result<FxHashSet<String>> {
         favorite_track_id_pages(|start, limit| {
             self.gw_call(

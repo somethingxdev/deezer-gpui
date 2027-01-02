@@ -122,6 +122,27 @@ impl SearchResults {
 }
 
 impl DeezerClient {
+    pub fn track_suggestions(&self, query: &str) -> Result<Vec<Track>> {
+        let query = query.trim();
+        ensure!(query.chars().count() >= 2, "Enter at least two characters");
+        let page: Value = self
+            .agent
+            .get("https://api.deezer.com/search/track")
+            .query("q", query)
+            .query("limit", "5")
+            .set("User-Agent", USER_AGENT)
+            .timeout(std::time::Duration::from_secs(4))
+            .call()?
+            .into_json()?;
+        let mut seen = HashSet::new();
+        Ok(data_rows(&page)?
+            .iter()
+            .filter_map(|row| parse_public_track(row, None))
+            .filter(|t| seen.insert(t.id.clone()))
+            .take(5)
+            .collect())
+    }
+
     pub fn search(
         &self,
         q: &str,

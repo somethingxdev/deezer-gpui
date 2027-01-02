@@ -7,7 +7,7 @@ use gpui_kit::component::{
     avatar::Avatar,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::Input,
+    input::{Escape, Input, MoveDown, MoveUp},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -121,6 +121,7 @@ impl DeezerApp {
             ("Playlists", Glyph::ListMusic, NavSection::Playlists),
             ("Albums", Glyph::Disc3, NavSection::Albums),
             ("Artists", Glyph::MicVocal, NavSection::Artists),
+            ("History", Glyph::ClockArrowLeft, NavSection::History),
         ];
         let caption = move |label| {
             div()
@@ -387,6 +388,7 @@ impl DeezerApp {
         let can_refresh = matches!(
             self.library.active_section,
             NavSection::Playlists
+                | NavSection::History
                 | NavSection::Channel(..)
                 | NavSection::Loved
                 | NavSection::Albums
@@ -436,6 +438,24 @@ impl DeezerApp {
                     .flex_1()
                     .min_w_0()
                     .max_w(px(480.))
+                    .relative()
+                    .when(!self.library.suggestions.query.is_empty(), |bar| {
+                        bar.capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                            this.library.suggestions.step(true);
+                            cx.stop_propagation();
+                            App::notify(cx, this.content.entity_id());
+                        }))
+                        .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                            this.library.suggestions.step(false);
+                            cx.stop_propagation();
+                            App::notify(cx, this.content.entity_id());
+                        }))
+                        .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                            this.suggest_tracks("", cx);
+                            cx.stop_propagation();
+                        }))
+                        .child(deferred(self.render_suggestions(cx)))
+                    })
                     .items_center()
                     .gap_1()
                     .h(px(40.))
@@ -454,11 +474,10 @@ impl DeezerApp {
                             .tooltip("Search · Enter")
                             .accessibility_label("Search")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                let q = this.search_input.read(cx).value().to_string();
-                                if q.trim().is_empty() {
+                                if this.search_input.read(cx).value().trim().is_empty() {
                                     cx.focus_view(&this.search_input, window);
                                 } else {
-                                    this.start_search(q, cx);
+                                    this.submit_search(None, window, cx);
                                 }
                             })),
                     )

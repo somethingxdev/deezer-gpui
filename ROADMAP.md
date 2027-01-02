@@ -26,11 +26,13 @@ The immediate goal is to let people find a song, queue it, save it to a playlist
 
 - [x] **Now Playing.** Click the cover to open full-size artwork, switch to synced lyrics or go full screen.
 - [x] **Mini player.** Control the same playback session from a compact window. Keep secondary controls in the bottom bar’s `…` menu.
+- [x] **Search suggestions.** Show Deezer track matches while typing and play a selection with the keyboard.
+- [x] **Listening history.** Read recent tracks from Deezer on demand.
+- [ ] Check the history response with a signed-in account, including repeated tracks.
 
 | Priority | First usable result |
 | --- | --- |
 | Desktop integration | Add tray controls, then optional Last.fm and Discord integrations with explicit opt-in. |
-| Search and history | Find tracks and commands from the keyboard. Offer local listening history with controls to disable and erase it. |
 | Distribution | Simplify installation, add a release check and provide English and Russian UI translations. |
 
 ## Checks for every milestone

@@ -55,6 +55,49 @@ fn songs(ids: &[u64]) -> (&'static str, Value) {
 }
 
 #[test]
+fn suggestions_keep_deezer_order_and_ignore_invalid_or_duplicate_tracks() {
+    let client = mock_client(vec![
+        (
+            "search/track?",
+            json!({"data":[
+                {"id":5,"title":"First","artist":{"name":"Artist"}},
+                {"id":5,"title":"Duplicate"}, {"id":0}, {"id":2,"title":"Other"}
+            ]}),
+        ),
+        ("search/track?", json!({"error":{"code":4}})),
+    ]);
+    assert!(client.track_suggestions(" я ").is_err());
+    let tracks = client.track_suggestions(" лу ").unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0].artist.as_ref(), "Artist");
+    assert_eq!(tracks[1].id, "2");
+    assert!(client.track_suggestions("query").is_err());
+}
+
+#[test]
+fn history_preserves_deezer_repeats_and_skips_non_songs() {
+    let client = mock_client(vec![
+        (
+            "user.getSongsHistory",
+            json!({"results":{"data":[
+                {"SNG_ID":"7","__TYPE__":"song"}, {"__TYPE__":"episode"},
+                {"SNG_ID":"9"}, {"SNG_ID":"7"}
+            ]}}),
+        ),
+        (
+            "user.getSongsHistory",
+            json!({"error":{"NEED_USER_AUTH_REQUIRED":"Require user auth"}}),
+        ),
+    ]);
+    let tracks = client.listening_history().unwrap();
+    assert_eq!(
+        tracks.iter().map(|t| &*t.id).collect::<Vec<_>>(),
+        ["7", "9", "7"]
+    );
+    assert!(client.listening_history().is_err());
+}
+
+#[test]
 fn create_rename_and_add_verify_server_state() {
     let client = mock_client(vec![
         ("playlist.create", json!({"results":9})),
@@ -1043,6 +1086,8 @@ fn live_artist_suggestions() {
 #[ignore = "requires internet access (and optional DEEZER_ARL env var for private endpoints)"]
 fn live_deezer_contract() {
     let client = DeezerClient::new().unwrap();
+    let suggestions = client.track_suggestions("daft pun").unwrap();
+    assert!((1..=5).contains(&suggestions.len()));
     let charts = client.get_charts().expect("public charts contract");
     assert!(!charts.is_empty(), "charts returned empty list");
 
@@ -1056,6 +1101,7 @@ fn live_deezer_contract() {
     {
         let session = client.login_with_arl(&arl).expect("gw login_with_arl");
         assert_ne!(session.user_id, 0);
+        client.listening_history().expect("gw user.getSongsHistory");
         let feed = client.get_home_feed(|| true).expect("gw get_home_feed");
         assert!(!feed.shelves.is_empty(), "home feed shelves empty");
         let flow = client.get_flow_tracks("").expect("gw get_flow_tracks");
