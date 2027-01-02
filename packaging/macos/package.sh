@@ -8,7 +8,7 @@ app="$stage/disk/Reezer.app"
 icons="$stage/Reezer.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
 install -m 755 target/release/reezer "$app/Contents/MacOS/reezer"
-lipo -verify_arch arm64 "$app/Contents/MacOS/reezer"
+lipo "$app/Contents/MacOS/reezer" -verify_arch arm64
 for size in 16 32 128 256 512; do
   sips -Z "$size" assets/app-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
   sips -Z "$((size * 2))" assets/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
