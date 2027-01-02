@@ -2,7 +2,6 @@
 
 # Reezer
 
-[![CI](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml/badge.svg)](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml)
 [Скачать](https://github.com/somethingxdev/Reezer/releases) · [Собрать из исходников](#сборка-из-исходников) · [Сообщить об ошибке](https://github.com/somethingxdev/Reezer/issues) · [English](README.md)
 
 **Reezer — независимый плеер с открытым исходным кодом для прослушивания Deezer на Linux и Windows.** Войдите в свой аккаунт Deezer, чтобы слушать Flow, открывать любимые плейлисты и продолжать альбом с того места, где остановились.

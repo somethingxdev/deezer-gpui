@@ -2,8 +2,7 @@
 
 # Reezer
 
-[![CI](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml/badge.svg)](https://github.com/somethingxdev/Reezer/actions/workflows/ci.yml)
-[Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [По-русски](README.ru.md)
+[Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [Русский](README.ru.md)
 
 **Reezer is an independent, open-source desktop player for Deezer on Linux and Windows.** Sign in with your Deezer account to listen to Flow, browse your library and pick up an album where you left off.
 
