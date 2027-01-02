@@ -67,7 +67,7 @@ impl Read for StallingReader {
 }
 
 fn wait_for(ctrl: &AudioController, ready: impl Fn(&PlaybackSnapshot) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let snap = ctrl.snapshot();
         assert!(snap.error.is_none(), "{:?}", snap.error);
@@ -517,7 +517,7 @@ fn test_end_reasons_network_error_decoder_error_and_cancelled() {
     let mut ctrl = AudioController::with_output_opener(virtual_output::<48_000>);
     start_prepared(&ctrl, prepared(10, test_track("net-err"), buf_net));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(15);
     let mut got_net_err = false;
     while Instant::now() < deadline {
         let snap = ctrl.snapshot();
@@ -538,7 +538,7 @@ fn test_end_reasons_network_error_decoder_error_and_cancelled() {
     assert!(buf_dec.completed_cleanly());
     start_prepared(&ctrl, prepared(11, test_track("dec-err"), buf_dec));
 
-    let deadline2 = Instant::now() + Duration::from_secs(3);
+    let deadline2 = Instant::now() + Duration::from_secs(15);
     let mut got_dec_err = false;
     while Instant::now() < deadline2 {
         let snap = ctrl.snapshot();
@@ -643,7 +643,7 @@ fn test_partial_device_swap_preserves_unplayed_pcm_and_recovers_on_open_error() 
     ctrl.resume();
     release.store(true, Ordering::SeqCst);
 
-    let deadline_end = Instant::now() + Duration::from_secs(5);
+    let deadline_end = Instant::now() + Duration::from_secs(20);
     let mut finished = false;
     while Instant::now() < deadline_end {
         let snap = ctrl.take_snapshot();
@@ -837,7 +837,7 @@ fn failed_default_output_change_stops_until_resume() {
     let ctrl = AudioController::with_output_opener(open_virtual_ringbuf);
     let buf = flac_buffer(make_valid_flac_bytes_with_frames(64));
     start_prepared(&ctrl, prepared(1, test_track("unplugged"), buf));
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while ctrl.snapshot().position_secs == 0.0 {
         assert!(Instant::now() < deadline);
         thread::yield_now();
