@@ -26,12 +26,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: "4"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,6 +44,11 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::Expected tag v$version"; exit 1; }
       - run: rustup toolchain install --no-self-update
+      - name: Check Apple Silicon and Metal toolchain
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun --find metal || xcodebuild -downloadComponent MetalToolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/master' }}
@@ -71,12 +77,19 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a "target/$PROFILE/reezer" --webview-login --smoke-test
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            "target/$PROFILE/reezer" --webview-login --smoke-test
           else
             "target/$PROFILE/reezer.exe" --webview-login --smoke-test
           fi | grep -Fx WEBVIEW_SMOKE_TEST_OK
       - name: Package Linux
         if: env.PROFILE == 'release' && runner.os == 'Linux'
-        run: tar -czf Reezer-linux-x86_64.tar.gz LICENSE -C target/release reezer
+        run: |
+          cp LICENSE assets/app-icon.png packaging/linux/install.sh target/release/
+          tar -czf Reezer-linux-x86_64.tar.gz -C target/release reezer LICENSE app-icon.png install.sh
+      - name: Package macOS
+        if: env.PROFILE == 'release' && runner.os == 'macOS'
+        run: bash packaging/macos/package.sh
       - name: Package Windows
         if: env.PROFILE == 'release' && runner.os == 'Windows'
         run: Compress-Archive -Path target/release/reezer.exe, LICENSE -DestinationPath Reezer-windows-x86_64.zip
@@ -103,7 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum Reezer-linux-x86_64.tar.gz Reezer-windows-x86_64.zip > SHA256SUMS
+          sha256sum Reezer-linux-x86_64.tar.gz Reezer-windows-x86_64.zip Reezer-macos-arm64.dmg > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --draft --generate-notes --title "Reezer $GITHUB_REF_NAME" \
-            Reezer-linux-x86_64.tar.gz Reezer-windows-x86_64.zip SHA256SUMS
+            Reezer-linux-x86_64.tar.gz Reezer-windows-x86_64.zip Reezer-macos-arm64.dmg SHA256SUMS

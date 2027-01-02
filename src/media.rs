@@ -59,6 +59,7 @@ impl MediaControls {
         cx.spawn(async move |cx| {
             let Ok(player) = Player::builder("deezer_gpui")
                 .identity("Reezer")
+                .desktop_entry("reezer")
                 .can_play(true)
                 .can_pause(true)
                 .can_go_next(true)

@@ -421,7 +421,7 @@ impl DeezerApp {
                                     .when(lyrics_open, |b| b.text_color(theme.primary))
                                     .child(Icon::new(LucideIcon::MicVocal).with_size(px(19.0)))
                                     .accessibility_label("Lyrics")
-                                    .tooltip("Lyrics (Ctrl+L)")
+                                    .tooltip(super::shortcuts::shortcut_label("Lyrics (Ctrl+L)"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_lyrics(window, cx);
                                         cx.notify();
@@ -461,7 +461,7 @@ impl DeezerApp {
                                         Icon::new(LucideIcon::SlidersVertical).with_size(px(19.)),
                                     )
                                     .accessibility_label("Equalizer")
-                                    .tooltip("Equalizer (Ctrl+E)")
+                                    .tooltip(super::shortcuts::shortcut_label("Equalizer (Ctrl+E)"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.show_equalizer(window, cx);
                                     })),

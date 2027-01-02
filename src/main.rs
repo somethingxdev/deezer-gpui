@@ -50,6 +50,9 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+actions!(reezer, [Quit, Hide, Minimize]);
+
 struct StreamRequest {
     play_id: u64,
     preload_for: Option<u64>,
@@ -259,6 +262,36 @@ impl DeezerApp {
             .await;
         });
         let owner = cx.weak_entity();
+        #[cfg(target_os = "macos")]
+        {
+            let handle = window.window_handle();
+            let app = owner.clone();
+            let cx: &mut App = cx;
+            cx.on_action(move |_: &Quit, cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.request_close(window, cx));
+                });
+            });
+            cx.on_action(|_: &Hide, cx| cx.hide());
+            cx.on_action(move |_: &Minimize, cx| {
+                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            });
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-w", Quit, None),
+                KeyBinding::new("cmd-h", Hide, None),
+                KeyBinding::new("cmd-m", Minimize, None),
+            ]);
+            cx.set_menus([
+                Menu::new("Reezer").items([
+                    MenuItem::action("Hide Reezer", Hide),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Reezer", Quit),
+                ]),
+                Menu::new("Window").items([MenuItem::action("Minimize", Minimize)]),
+            ]);
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+        }
         window.on_window_should_close(cx, move |window, cx| {
             owner
                 .update(cx, |app, cx| app.request_close(window, cx))
@@ -2176,6 +2209,7 @@ fn main() {
 
         let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
         let options = WindowOptions {
+            app_id: Some("reezer".into()),
             window_min_size: Some(size(px(800.), px(540.))),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {

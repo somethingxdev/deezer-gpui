@@ -22,7 +22,20 @@ fn shortcut_key(event: &KeyDownEvent, workspace_focused: bool) -> Option<&str> {
     if stroke.key == "escape" {
         return (!stroke.modifiers.modified()).then_some("escape");
     }
-    (stroke.modifiers == Modifiers::control()).then_some(&stroke.key)
+    let modifier = if cfg!(target_os = "macos") && stroke.key != "m" {
+        Modifiers::command()
+    } else {
+        Modifiers::control()
+    };
+    (stroke.modifiers == modifier).then_some(&stroke.key)
+}
+
+pub(super) fn shortcut_label(label: &'static str) -> SharedString {
+    if cfg!(target_os = "macos") && label != "Ctrl+M" {
+        label.replace("Ctrl+", "⌘").into()
+    } else {
+        label.into()
+    }
 }
 
 impl DeezerApp {
@@ -160,7 +173,7 @@ impl DeezerApp {
                             .justify_between()
                             .gap_3()
                             .child(label)
-                            .child(Kbd::label(keys))
+                            .child(Kbd::label(shortcut_label(keys)))
                     })),
             )
     }
@@ -181,11 +194,18 @@ mod tests {
         assert_eq!(shortcut_key(&press("space"), true), Some("space"));
         assert_eq!(shortcut_key(&press("space"), false), None);
         assert_eq!(shortcut_key(&press("left"), false), None);
-        assert_eq!(shortcut_key(&press("ctrl-left"), true), Some("left"));
-        assert_eq!(shortcut_key(&press("ctrl-l"), true), Some("l"));
+        let [left, lyrics, repeat] = if cfg!(target_os = "macos") {
+            ["cmd-left", "cmd-l", "cmd-r"]
+        } else {
+            ["ctrl-left", "ctrl-l", "ctrl-r"]
+        };
+        assert_eq!(shortcut_key(&press(left), true), Some("left"));
+        assert_eq!(shortcut_key(&press(lyrics), true), Some("l"));
+        assert_eq!(shortcut_key(&press("ctrl-m"), true), Some("m"));
+        assert_eq!(shortcut_key(&press("cmd-m"), true), None);
         assert_eq!(shortcut_key(&press("escape"), false), Some("escape"));
         assert_eq!(shortcut_key(&press("ctrl-shift-s"), true), None);
-        let mut repeat = press("ctrl-r");
+        let mut repeat = press(repeat);
         repeat.is_held = true;
         assert_eq!(shortcut_key(&repeat, true), None);
     }
