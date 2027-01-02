@@ -228,9 +228,16 @@ pub(crate) enum LyricsStatus {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PlayerView {
+    #[default]
+    Library,
+    Cover,
+    Lyrics,
+}
+
 #[derive(Default)]
 pub(crate) struct LyricsState {
-    pub open: bool,
     track_id: String,
     pub status: LyricsStatus,
     pub active: Option<usize>,
@@ -239,8 +246,11 @@ pub(crate) struct LyricsState {
 
 impl LyricsState {
     // One request at a time; when it finishes we check the latest track again.
-    pub fn begin_load(&mut self, track_id: &str) -> bool {
-        if !self.open || self.track_id == track_id || matches!(self.status, LyricsStatus::Loading) {
+    pub fn begin_load(&mut self, view: PlayerView, track_id: &str) -> bool {
+        if view != PlayerView::Lyrics
+            || self.track_id == track_id
+            || matches!(self.status, LyricsStatus::Loading)
+        {
             return false;
         }
         track_id.clone_into(&mut self.track_id);
@@ -272,6 +282,7 @@ impl EqSettings {
 }
 
 pub(crate) struct PlaybackState {
+    pub(crate) view: PlayerView,
     pub(crate) equalizer: EqSettings,
     pub(crate) lyrics: LyricsState,
     pub(crate) queue: PlaybackQueue,
@@ -292,6 +303,7 @@ pub(crate) struct PlaybackState {
 impl PlaybackState {
     pub(crate) fn new() -> Self {
         Self {
+            view: PlayerView::Library,
             equalizer: EqSettings::default(),
             lyrics: LyricsState::default(),
             queue: PlaybackQueue::new(),
@@ -312,6 +324,7 @@ impl PlaybackState {
 
     pub(crate) fn reset_for_logout(&mut self) -> u64 {
         let epoch = self.queue.reset_for_auth_change();
+        self.view = PlayerView::Library;
         self.equalizer = EqSettings::default();
         self.lyrics = LyricsState::default();
         self.snap = PlaybackSnapshot::default();
@@ -443,19 +456,22 @@ mod tests {
 
     #[test]
     fn lyrics_load_only_when_open_and_follow_the_latest_track() {
+        use super::PlayerView;
         let mut pb = PlaybackState::new();
-        assert!(!pb.lyrics.begin_load("1"));
-        pb.lyrics.open = true;
-        assert!(pb.lyrics.begin_load("1"));
-        assert!(!pb.lyrics.begin_load("2"));
+        assert!(!pb.lyrics.begin_load(pb.view, "1"));
+        pb.view = PlayerView::Cover;
+        assert!(!pb.lyrics.begin_load(pb.view, "1"));
+        pb.view = PlayerView::Lyrics;
+        assert!(pb.lyrics.begin_load(pb.view, "1"));
+        assert!(!pb.lyrics.begin_load(pb.view, "2"));
         pb.lyrics.status = super::LyricsStatus::Missing;
-        assert!(pb.lyrics.begin_load("3"));
+        assert!(pb.lyrics.begin_load(pb.view, "3"));
         pb.lyrics.status = super::LyricsStatus::Failed;
-        assert!(!pb.lyrics.begin_load("3"));
+        assert!(!pb.lyrics.begin_load(pb.view, "3"));
         pb.lyrics.retry();
-        assert!(pb.lyrics.begin_load("3"));
+        assert!(pb.lyrics.begin_load(pb.view, "3"));
         pb.reset_for_logout();
-        assert!(!pb.lyrics.open);
+        assert_eq!(pb.view, PlayerView::Library);
         assert!(pb.lyrics.track_id.is_empty());
     }
 

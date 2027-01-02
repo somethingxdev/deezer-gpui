@@ -5,6 +5,7 @@ mod details;
 mod equalizer;
 mod home;
 mod lyrics;
+mod mini;
 mod player;
 mod playlist;
 mod queue;
@@ -39,7 +40,7 @@ const DISPLAY_FONT: &str = if cfg!(target_os = "windows") {
 const GUTTER: f32 = 32.;
 const SIDEBAR: f32 = 236.;
 const RAIL: f32 = 68.;
-pub(crate) const PLAYER_HEIGHT: f32 = 92.;
+pub(crate) const PLAYER_HEIGHT: f32 = 84.;
 
 pub(super) fn apply_theme(light: bool, cx: &mut App) {
     Theme::change(

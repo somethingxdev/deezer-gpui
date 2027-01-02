@@ -2,16 +2,16 @@ use super::{
     SVG_MEDIA_NEXT, SVG_MEDIA_PAUSE, SVG_MEDIA_PLAY, SVG_MEDIA_PREV, animated_heart, format_mm_ss,
     like_color, media_icon, render_cover_art,
 };
-use crate::queue::Repeat;
-use crate::{DeezerApp, NavSection};
-use gpui_kit::assets::IconName as LucideIcon;
+use crate::{DeezerApp, NavSection, PlayerView, Track, queue::Repeat};
+use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::base::{
     Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack, slider::SliderState,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, Side, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
     slider::Slider,
     spinner::Spinner,
     v_flex,
@@ -19,409 +19,372 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+pub(super) fn icon_button(id: &'static str, icon: Glyph, label: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .rounded_full()
+        .p_0()
+        .size(px(34.))
+        .child(Icon::new(icon).with_size(px(18.)))
+        .accessibility_label(label)
+        .tooltip(label)
+}
+
 impl DeezerApp {
-    /// Studio Console bottom player bar built on gpui-kit components & theme tokens:
-    /// full-bleed edge-to-edge seek rail with progressive download buffer indicator along the top seam.
+    pub(super) fn transport(&self, mini: bool, cx: &Context<Self>) -> Div {
+        let snap = &self.playback.snap;
+        let playing = snap.is_playing || self.playback.flow_refill.waiting;
+        let label = if playing {
+            "Pause"
+        } else if snap.needs_reload {
+            "Retry loading"
+        } else {
+            "Play"
+        };
+        let side = if mini { 32. } else { 38. };
+        let skip = |id, label: &'static str, svg, action: fn(&mut Self)| {
+            Button::new(id)
+                .ghost()
+                .rounded_full()
+                .p_0()
+                .size(px(side))
+                .child(media_icon(svg, if mini { 18. } else { 21. }))
+                .tooltip(label)
+                .accessibility_label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    action(this);
+                    cx.notify();
+                }))
+        };
+        h_flex()
+            .items_center()
+            .gap(px(if mini { 2. } else { 8. }))
+            .flex_shrink_0()
+            .child(skip(
+                "btn-prev",
+                "Previous track",
+                SVG_MEDIA_PREV,
+                Self::play_prev,
+            ))
+            .child(
+                Button::new("btn-play-pause")
+                    .primary()
+                    .rounded_full()
+                    .p_0()
+                    .when(cx.theme().mode.is_dark(), |b| b.bg(white()))
+                    .size(px(if mini { 38. } else { 46. }))
+                    .child(media_icon(
+                        if playing {
+                            SVG_MEDIA_PAUSE
+                        } else {
+                            SVG_MEDIA_PLAY
+                        },
+                        if mini { 19. } else { 23. },
+                    ))
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.play_or_toggle(true);
+                        cx.notify();
+                    })),
+            )
+            .child(skip(
+                "btn-next",
+                "Next track",
+                SVG_MEDIA_NEXT,
+                Self::play_next,
+            ))
+    }
+
+    fn player_track(&self, track: &Track, cx: &Context<Self>) -> Div {
+        let fg = cx.theme().foreground;
+        let album = track
+            .album_id
+            .map(|id| NavSection::Album(id, track.album.to_string(), track.cover_id.clone()));
+        let artist = track
+            .artist_id
+            .map(|id| NavSection::Artist(id, track.artist.to_string()));
+        let link = |id: &'static str, text: SharedString, section| {
+            div()
+                .id(id)
+                .truncate()
+                .child(text)
+                .when_some(section, |el, section: NavSection| {
+                    el.cursor_pointer()
+                        .hover(move |el| el.underline().text_color(fg))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.navigate_to(section.clone());
+                            cx.notify();
+                        }))
+                })
+        };
+        h_flex()
+            .min_w_0()
+            .gap_3()
+            .items_center()
+            .child(
+                Button::new("now-playing")
+                    .ghost()
+                    .p_0()
+                    .size(px(50.))
+                    .rounded(px(8.))
+                    .tooltip("Now playing")
+                    .accessibility_label("Open Now Playing")
+                    .child(render_cover_art(
+                        self.thumbnail(&track.cover_id, cx),
+                        50.,
+                        8.,
+                        cx,
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_player_view(PlayerView::Cover, window, cx)
+                    })),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        link("player-title", track.title.clone(), album)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        link("player-artist", track.artist.clone(), artist)
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                    ),
+            )
+    }
+
+    fn quality(&self) -> String {
+        let snap = &self.playback.snap;
+        let format = match snap.format_badge.as_ref() {
+            "MP3_320" => "320k",
+            "MP3_128" => "128k",
+            "" => return String::new(),
+            other => other,
+        };
+        if snap.sample_rate_hz > 0 {
+            format!("{format} · {:.1} kHz", snap.sample_rate_hz as f32 / 1000.)
+        } else {
+            format.to_owned()
+        }
+    }
+
+    fn player_menu(&self, compact: bool, cx: &Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
+        let track = self.playback.snap.current_track.clone();
+        let view = self.playback.view;
+        let shuffle = self.playback.queue.order().is_some();
+        let repeat = self.playback.queue.repeat;
+        let quality = self.quality();
+        let lossless = self.auth.session.as_ref().is_some_and(|s| s.can_lossless);
+        let flac = self.playback.prefer_flac && lossless;
+        let eq = self.playback.equalizer.enabled;
+        let busy = self.library.loading_playlists || self.library.saving_playlist;
+        icon_button("player-more", Glyph::Ellipsis, "More playback options")
+            .when(shuffle || repeat != Repeat::Off, |b| {
+                b.text_color(cx.theme().primary)
+            })
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+                let action =
+                    |label: &'static str,
+                     icon,
+                     run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                        let owner = owner.clone();
+                        PopupMenuItem::new(label)
+                            .icon(icon)
+                            .on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    run(this, window, cx);
+                                    cx.notify();
+                                });
+                            })
+                    };
+                if let Some(track) = &track {
+                    if view == PlayerView::Library {
+                        menu = menu
+                            .item(action("Now playing", Glyph::Maximize2, |app, w, cx| {
+                                app.show_player_view(PlayerView::Cover, w, cx)
+                            }))
+                            .item(action("Lyrics", Glyph::MicVocal, Self::toggle_lyrics))
+                            .item(action(
+                                "Mini player",
+                                Glyph::PictureInPicture2,
+                                Self::open_mini,
+                            ));
+                    }
+                    if compact && let Ok(id @ 1..) = track.id.parse::<u64>() {
+                        let track = track.clone();
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new("Add to playlist…")
+                                .icon(Glyph::Plus)
+                                .disabled(busy)
+                                .on_click(move |_, w, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        this.pick_playlist(id, (*track).clone(), w, cx)
+                                    });
+                                }),
+                        );
+                    }
+                    menu = menu.separator();
+                }
+                let repeat_label = match repeat {
+                    Repeat::Off => "Repeat: off",
+                    Repeat::All => "Repeat: all",
+                    Repeat::One => "Repeat: one",
+                };
+                menu.check_side(Side::Right)
+                    .item(
+                        action("Shuffle", Glyph::Shuffle, |app, _, _| app.toggle_shuffle())
+                            .checked(shuffle),
+                    )
+                    .item(action(
+                        repeat_label,
+                        if repeat == Repeat::One {
+                            Glyph::Repeat1
+                        } else {
+                            Glyph::Repeat
+                        },
+                        |app, _, _| app.cycle_repeat(),
+                    ))
+                    .separator()
+                    .item(
+                        action("Equalizer", Glyph::SlidersVertical, |app, w, cx| {
+                            app.show_equalizer(w, cx)
+                        })
+                        .checked(eq),
+                    )
+                    .item(
+                        action("Prefer FLAC", Glyph::AudioLines, |app, _, _| {
+                            app.playback.prefer_flac = !app.playback.prefer_flac
+                        })
+                        .checked(flac)
+                        .disabled(!lossless),
+                    )
+                    .when(!quality.is_empty(), |menu| {
+                        menu.item(PopupMenuItem::label(quality.clone()))
+                    })
+            })
+    }
+
     pub(crate) fn render_player_bar(
-        &mut self,
+        &self,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
-        let lyrics_open = self.playback.lyrics.open;
-        let player_w = f32::from(window.viewport_size().width)
-            - if lyrics_open {
+        let expanded = self.playback.view != PlayerView::Library;
+        let width = f32::from(window.viewport_size().width)
+            - if expanded {
                 0.
             } else {
                 self.sidebar_width(window)
             };
-        let compact = player_w < 1100.;
-        let narrow = player_w < 830.;
-        let icon_width = px(if narrow { 32. } else { 38. });
-        let cur_track = self.playback.snap.current_track.as_deref().cloned();
-        let cover_path = cur_track
-            .as_ref()
-            .map(|t| self.thumbnail(&t.cover_id, cx))
-            .unwrap_or_default();
-        let title = cur_track
-            .as_ref()
-            .map(|t| t.title.clone())
-            .unwrap_or_else(|| SharedString::from("Nothing playing"));
-        let artist = cur_track
-            .as_ref()
-            .map(|t| t.artist.clone())
-            .unwrap_or_else(|| SharedString::from("Pick a track or start Flow"));
-        let cur_artist_id = cur_track.as_ref().and_then(|t| t.artist_id);
-        let is_liked = cur_track
-            .as_ref()
-            .is_some_and(|t| self.is_track_liked(&t.id));
-        let like_pulse = cur_track
-            .as_ref()
-            .and_then(|t| self.track_like_pulse(&t.id));
-
-        let preferred = if self.playback.prefer_flac {
-            "FLAC"
+        let compact = width < 870.;
+        let snap = &self.playback.snap;
+        let elapsed = if self.playback.seeking_play == Some(snap.play_id) {
+            self.seek_slider.read(cx).percentage().end * snap.duration_secs
         } else {
-            "320k"
+            snap.position_secs
         };
-        let current = match self.playback.snap.format_badge.as_ref() {
-            "MP3_320" => "320k",
-            "MP3_128" => "128k",
-            other => other,
-        };
-        let format_pill = if current.is_empty() {
-            preferred.to_owned()
-        } else if !compact && self.playback.snap.sample_rate_hz > 0 {
-            format!(
-                "{current} · {:.1} kHz",
-                self.playback.snap.sample_rate_hz as f32 / 1000.0
-            )
-        } else {
-            current.to_owned()
-        };
-        let mut quality_hint = format!("Next downloads: {preferred}. Click to switch.");
-        if !current.is_empty() {
-            quality_hint = format!("Now playing: {current}. {quality_hint}");
-        }
-
-        let elapsed = format_mm_ss(
-            if self.playback.seeking_play == Some(self.playback.snap.play_id) {
-                (self.seek_slider.read(cx).percentage().end * self.playback.snap.duration_secs)
-                    as u32
+        let t = cx.theme();
+        let mut left = h_flex().flex_1().min_w_0().items_center().gap_1();
+        if let Some(track) = &snap.current_track {
+            if expanded {
+                left = left.child(
+                    div()
+                        .text_sm()
+                        .text_color(t.muted_foreground)
+                        .mr_2()
+                        .child(self.quality()),
+                );
             } else {
-                self.playback.snap.position_secs as u32
-            },
-        );
-        let total = format_mm_ss(self.playback.snap.duration_secs as u32);
-        let buffered_ratio = self.playback.snap.buffered_ratio.clamp(0.0, 1.0);
-        let is_playing = self.playback.snap.is_playing || self.playback.flow_refill.waiting;
-        let is_busy = self.playback.snap.is_loading
-            || self.playback.snap.is_buffering
-            || self.playback.flow_refill.waiting;
-        let is_muted = self.playback.volume == 0.0;
-        let volume_icon = if is_muted {
-            LucideIcon::VolumeX
-        } else if self.playback.volume < 0.5 {
-            LucideIcon::Volume1
+                left = left.child(self.player_track(track, cx));
+            }
+            let liked = self.is_track_liked(&track.id);
+            let pulse = self.track_like_pulse(&track.id);
+            let accent = like_color(cx);
+            let label = if liked {
+                "Remove from favorite tracks"
+            } else {
+                "Add to favorite tracks"
+            };
+            let track = track.clone();
+            if !compact && let Ok(id @ 1..) = track.id.parse::<u64>() {
+                left = left.child(self.playlist_button(id, (*track).clone(), cx));
+            }
+            left = left.child(
+                Button::new("btn-player-like")
+                    .ghost()
+                    .rounded_full()
+                    .p_0()
+                    .size(px(34.))
+                    .when(liked, |b| b.text_color(accent))
+                    .child(animated_heart(
+                        ("player-like-pop", pulse.unwrap_or(0)),
+                        liked,
+                        pulse,
+                        18.,
+                        34.,
+                        accent,
+                    ))
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_track_like((*track).clone(), cx)
+                    })),
+            );
         } else {
-            LucideIcon::Volume2
+            left = left.child(
+                div()
+                    .text_sm()
+                    .text_color(t.muted_foreground)
+                    .child("Nothing playing"),
+            );
+        }
+        let volume = self.playback.volume;
+        let volume_icon = if volume == 0. {
+            Glyph::VolumeX
+        } else if volume < 0.5 {
+            Glyph::Volume1
+        } else {
+            Glyph::Volume2
         };
-        let lossless = self.auth.session.as_ref().is_some_and(|s| s.can_lossless);
-        let shuffled = self.playback.queue.order().is_some();
-        let repeat = self.playback.queue.repeat;
-        let repeat_hint = match repeat {
-            Repeat::Off => "Repeat off. Click to repeat queue",
-            Repeat::All => "Repeating queue. Click to repeat track",
-            Repeat::One => "Repeating track. Click to turn off",
+        let time = |secs: f32| {
+            div()
+                .text_sm()
+                .text_color(t.muted_foreground)
+                .child(format_mm_ss(secs as u32))
         };
-
-        let heart_accent = like_color(cx);
-        let theme = cx.theme();
-        let is_dark = theme.mode.is_dark();
-        let fg = theme.foreground;
-        let muted_fg = theme.muted_foreground;
-
         v_flex()
             .size_full()
-            .bg(theme.sidebar)
-            .flex_shrink_0()
+            .bg(t.sidebar)
             .child(render_studio_seek_rail(
                 &self.seek_slider,
                 &self.seek_focus,
-                buffered_ratio,
+                snap.buffered_ratio,
                 cx,
             ))
             .child(
                 h_flex()
-                    .flex_1()
                     .w_full()
-                    .px(px(if compact { 12. } else { 24. }))
-                    .pb(px(4.0))
+                    .flex_1()
+                    .pb_2()
                     .items_center()
-                    .justify_between()
-                    .gap(px(if compact { 8. } else { 20. }))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(if narrow { 8. } else { 16. }))
-                            .child(
-                                div()
-                                    .id("now-playing")
-                                    .when_some(
-                                        cur_track.as_ref().and_then(|t| {
-                                            t.album_id.map(|id| {
-                                                NavSection::Album(
-                                                    id,
-                                                    t.album.to_string(),
-                                                    t.cover_id.clone(),
-                                                )
-                                            })
-                                        }),
-                                        |el, section| {
-                                            el.cursor_pointer().on_click(cx.listener(
-                                                move |this, _, _, cx| {
-                                                    this.navigate_to(section.clone());
-                                                    cx.notify();
-                                                },
-                                            ))
-                                        },
-                                    )
-                                    .child(render_cover_art(
-                                        cover_path,
-                                        if compact { 48. } else { 56. },
-                                        9.,
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(if narrow { 4. } else { 12. }))
-                                    .child(
-                                        v_flex()
-                                            .min_w_0()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .text_base()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(fg)
-                                                    .truncate()
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .min_w_0()
-                                                    .child({
-                                                        div()
-                                                            .id("player-artist-link")
-                                                            .text_sm()
-                                                            .text_color(muted_fg)
-                                                            .truncate()
-                                                            .when_some(cur_artist_id, |el, id| {
-                                                                let name = artist.to_string();
-                                                                el.cursor_pointer()
-                                                                    .hover(move |s| {
-                                                                        s.text_color(fg).underline()
-                                                                    })
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, _, cx| {
-                                                                            this.navigate_to(
-                                                                                NavSection::Artist(
-                                                                                    id,
-                                                                                    name.clone(),
-                                                                                ),
-                                                                            );
-                                                                            cx.notify();
-                                                                        },
-                                                                    ))
-                                                            })
-                                                            .child(artist)
-                                                    })
-                                                    .when(is_busy, |el| {
-                                                        el.child(Spinner::new().xsmall())
-                                                    }),
-                                            ),
-                                    )
-                                    .when_some(cur_track, |row, track| {
-                                        let add =
-                                            track.id.parse::<u64>().ok().filter(|&id| id > 0).map(
-                                                |id| self.playlist_button(id, track.clone(), cx),
-                                            );
-                                        row.child(
-                                            h_flex()
-                                                .flex_shrink_0()
-                                                .items_center()
-                                                .when(narrow, |actions| actions.flex_col())
-                                                .child(
-                                                    Button::new("btn-player-like")
-                                                        .ghost()
-                                                        .rounded_full()
-                                                        .p_0()
-                                                        .w(px(36.0))
-                                                        .h(px(36.0))
-                                                        .flex_shrink_0()
-                                                        .when(is_liked, |b| {
-                                                            b.text_color(heart_accent)
-                                                        })
-                                                        .child(animated_heart(
-                                                            (
-                                                                "player-like-pop",
-                                                                like_pulse.unwrap_or(0),
-                                                            ),
-                                                            is_liked,
-                                                            like_pulse,
-                                                            19.0,
-                                                            36.0,
-                                                            heart_accent,
-                                                        ))
-                                                        .accessibility_label(if is_liked {
-                                                            "Remove from favorite tracks"
-                                                        } else {
-                                                            "Add to favorite tracks"
-                                                        })
-                                                        .tooltip(if is_liked {
-                                                            "Remove from favorite tracks"
-                                                        } else {
-                                                            "Add to favorite tracks"
-                                                        })
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.toggle_track_like(
-                                                                    track.clone(),
-                                                                    cx,
-                                                                );
-                                                            },
-                                                        )),
-                                                )
-                                                .children(add),
-                                        )
-                                    }),
-                            ),
-                    )
+                    .px(px(if compact { 12. } else { 22. }))
+                    .gap_2()
+                    .child(left.when(
+                        snap.is_loading || snap.is_buffering || self.playback.flow_refill.waiting,
+                        |row| row.child(Spinner::new().xsmall()),
+                    ))
                     .child(
                         h_flex()
                             .items_center()
-                            .gap(px(if compact { 8. } else { 14. }))
-                            .flex_shrink_0()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(if compact { 4. } else { 8. }))
-                                    .child(
-                                        Button::new("shuffle")
-                                            .ghost()
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(icon_width)
-                                            .h(px(38.0))
-                                            .selected(shuffled)
-                                            .when(shuffled, |b| b.text_color(theme.primary))
-                                            .child(
-                                                Icon::new(LucideIcon::Shuffle).with_size(px(19.0)),
-                                            )
-                                            .accessibility_label("Shuffle queue")
-                                            .tooltip(if shuffled {
-                                                "Original order"
-                                            } else {
-                                                "Shuffle queue"
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.toggle_shuffle();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("btn-prev")
-                                            .ghost()
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(px(if narrow { 36. } else { 42. }))
-                                            .h(px(42.0))
-                                            .child(media_icon(SVG_MEDIA_PREV, 22.0))
-                                            .accessibility_label("Previous track")
-                                            .tooltip("Previous track")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.play_prev();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("btn-play-pause")
-                                            .primary()
-                                            .when(is_dark, |b| b.bg(white()))
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(px(48.0))
-                                            .h(px(48.0))
-                                            .child(media_icon(
-                                                if is_playing {
-                                                    SVG_MEDIA_PAUSE
-                                                } else {
-                                                    SVG_MEDIA_PLAY
-                                                },
-                                                24.0,
-                                            ))
-                                            .accessibility_label(if is_playing {
-                                                "Pause"
-                                            } else {
-                                                "Play"
-                                            })
-                                            .tooltip(if is_playing {
-                                                "Pause"
-                                            } else if self.playback.snap.needs_reload {
-                                                "Retry loading"
-                                            } else {
-                                                "Play"
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.play_or_toggle(true);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("btn-next")
-                                            .ghost()
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(px(if narrow { 36. } else { 42. }))
-                                            .h(px(42.0))
-                                            .child(media_icon(SVG_MEDIA_NEXT, 22.0))
-                                            .accessibility_label("Next track")
-                                            .tooltip("Next track")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.play_next();
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("repeat")
-                                            .ghost()
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(icon_width)
-                                            .h(px(38.0))
-                                            .selected(repeat != Repeat::Off)
-                                            .when(repeat != Repeat::Off, |b| {
-                                                b.text_color(theme.primary)
-                                            })
-                                            .child(
-                                                Icon::new(if repeat == Repeat::One {
-                                                    LucideIcon::Repeat1
-                                                } else {
-                                                    LucideIcon::Repeat
-                                                })
-                                                .with_size(px(19.0)),
-                                            )
-                                            .accessibility_label(repeat_hint)
-                                            .tooltip(repeat_hint)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.cycle_repeat();
-                                                cx.notify();
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .text_sm()
-                                    .flex_shrink_0()
-                                    .when(narrow, |time| time.flex_col().gap_0())
-                                    .child(div().text_color(fg.opacity(0.85)).child(elapsed))
-                                    .when(!narrow, |time| {
-                                        time.child(
-                                            div().text_color(muted_fg.opacity(0.6)).child("/"),
-                                        )
-                                    })
-                                    .child(div().text_color(muted_fg).child(total)),
-                            ),
+                            .gap(px(if compact { 6. } else { 16. }))
+                            .child(time(elapsed))
+                            .child(self.transport(false, cx))
+                            .child(time(snap.duration_secs)),
                     )
                     .child(
                         h_flex()
@@ -429,128 +392,40 @@ impl DeezerApp {
                             .min_w_0()
                             .items_center()
                             .justify_end()
-                            .when(compact, |zone| zone.flex_none())
-                            .gap(px(if compact { 2. } else { 8. }))
+                            .gap_1()
                             .child(
-                                Button::new("player-lyrics")
-                                    .ghost()
-                                    .rounded_full()
-                                    .p_0()
-                                    .w(icon_width)
-                                    .h(px(38.0))
-                                    .selected(lyrics_open)
-                                    .disabled(self.playback.snap.current_track.is_none())
-                                    .when(lyrics_open, |b| b.text_color(theme.primary))
-                                    .child(Icon::new(LucideIcon::MicVocal).with_size(px(19.0)))
-                                    .accessibility_label("Lyrics")
-                                    .tooltip(super::shortcuts::shortcut_label("Lyrics (Ctrl+L)"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_lyrics(window, cx);
+                                icon_button("player-queue", Glyph::ListMusic, "Playback queue")
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.toggle_queue(w, cx);
                                         cx.notify();
                                     })),
                             )
                             .child(
-                                Button::new("player-queue")
-                                    .ghost()
-                                    .rounded_full()
-                                    .p_0()
-                                    .w(icon_width)
-                                    .h(px(38.0))
-                                    .selected(self.queue_open)
-                                    .when(self.queue_open, |b| b.text_color(theme.primary))
-                                    .child(Icon::new(LucideIcon::ListMusic).with_size(px(19.0)))
-                                    .accessibility_label("Playback queue")
-                                    .tooltip("Playback queue")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_queue(window, cx);
-                                        cx.notify();
-                                    })),
+                                icon_button(
+                                    "btn-mute",
+                                    volume_icon,
+                                    if volume == 0. { "Unmute" } else { "Mute" },
+                                )
+                                .on_click(cx.listener(|this, _, w, cx| this.toggle_mute(w, cx))),
                             )
-                            .child(
-                                Button::new("player-equalizer")
-                                    .ghost()
-                                    .rounded_full()
-                                    .p_0()
-                                    .w(icon_width)
-                                    .h(px(38.))
-                                    .selected(self.playback.equalizer.enabled)
-                                    .when(self.playback.equalizer.enabled, |b| {
-                                        b.text_color(theme.primary)
-                                    })
-                                    .child(
-                                        Icon::new(LucideIcon::SlidersVertical).with_size(px(19.)),
-                                    )
-                                    .accessibility_label("Equalizer")
-                                    .tooltip(super::shortcuts::shortcut_label("Equalizer (Ctrl+E)"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.show_equalizer(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-player-quality")
-                                    .secondary()
-                                    .small()
-                                    .rounded(px(7.))
-                                    .text_color(theme.primary)
-                                    .label(format_pill)
-                                    .disabled(!lossless)
-                                    .tooltip(if lossless {
-                                        quality_hint
-                                    } else {
-                                        "FLAC unavailable for this account".into()
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.playback.prefer_flac = !this.playback.prefer_flac;
-                                        App::notify(cx, this.player.entity_id());
-                                    })),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("btn-mute")
-                                            .ghost()
-                                            .rounded_full()
-                                            .p_0()
-                                            .w(icon_width)
-                                            .h(px(38.0))
-                                            .child(Icon::new(volume_icon).with_size(px(19.0)))
-                                            .accessibility_label(if is_muted {
-                                                "Unmute"
-                                            } else {
-                                                "Mute"
-                                            })
-                                            .tooltip(if is_muted { "Unmute" } else { "Mute" })
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_mute(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        div().w(px(if compact { 72. } else { 124. })).child(
-                                            Slider::new(&self.volume_slider)
-                                                .accessibility_label("Volume"),
-                                        ),
-                                    ),
-                            ),
+                            .child(div().w(px(if compact { 68. } else { 96. })).mr_2().child(
+                                Slider::new(&self.volume_slider).accessibility_label("Volume"),
+                            ))
+                            .child(self.player_menu(compact, cx)),
                     ),
             )
     }
 }
 
-/// Theme-synced full-bleed Studio Console seek rail built on `gpui_kit::base::Slider`
-/// displaying the sequential download buffer segment right beneath the played progress.
 fn render_studio_seek_rail(
     state: &Entity<SliderState>,
     focus: &FocusHandle,
     buffered_ratio: f32,
     cx: &App,
 ) -> impl IntoElement {
-    let pct = state.read(cx).percentage();
-    let end = pct.end.clamp(0.0, 1.0);
-    let buf = buffered_ratio.max(end).clamp(0.0, 1.0);
+    let end = state.read(cx).percentage().end.clamp(0., 1.);
+    let buf = buffered_ratio.clamp(end, 1.);
     let theme = cx.theme();
-
     BaseSlider::new(state)
         .track_focus(focus)
         .accessibility_label("Seek")
@@ -560,7 +435,7 @@ fn render_studio_seek_rail(
         .child(
             SliderTrack::new(state)
                 .w_full()
-                .h(px(12.0))
+                .h(px(12.))
                 .cursor_pointer()
                 .flex()
                 .items_start()
@@ -568,34 +443,29 @@ fn render_studio_seek_rail(
                     SliderIndicator::new(state)
                         .relative()
                         .w_full()
-                        .h(px(4.0))
+                        .h(px(4.))
                         .bg(theme.border)
                         .child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left_0()
-                                .right(relative(1.0 - buf))
+                                .inset_0()
+                                .right(relative(1. - buf))
                                 .bg(theme.muted_foreground.opacity(0.35)),
                         )
                         .child(
                             div()
                                 .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left_0()
-                                .right(relative(1.0 - end))
+                                .inset_0()
+                                .right(relative(1. - end))
                                 .bg(theme.slider_bar),
                         )
                         .child(
                             SliderThumb::new(state)
                                 .absolute()
-                                .top(px(-3.0))
+                                .top(px(-3.))
                                 .left(relative(end))
-                                .ml(px(-5.0))
-                                .w(px(10.0))
-                                .h(px(10.0))
+                                .ml(px(-5.))
+                                .size(px(10.))
                                 .rounded_full()
                                 .bg(theme.slider_thumb),
                         ),

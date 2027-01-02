@@ -24,10 +24,11 @@ The immediate goal is to let people find a song, queue it, save it to a playlist
 
 ## After 0.3.0
 
+- [x] **Now Playing.** Click the cover to open full-size artwork, switch to synced lyrics or go full screen.
+- [x] **Mini player.** Control the same playback session from a compact window. Keep secondary controls in the bottom bar’s `…` menu.
+
 | Priority | First usable result |
 | --- | --- |
-| Sound | Show the source format, output rate, resampling and EQ separately. Save named profiles for headphones and speakers. |
-| Now Playing | Open a full-screen cover and lyrics view, then switch to a compact player without interrupting playback. |
 | Desktop integration | Add tray controls, then optional Last.fm and Discord integrations with explicit opt-in. |
 | Search and history | Find tracks and commands from the keyboard. Offer local listening history with controls to disable and erase it. |
 | Distribution | Simplify installation, add a release check and provide English and Russian UI translations. |

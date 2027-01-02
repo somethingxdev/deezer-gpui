@@ -1,5 +1,5 @@
-use super::render_cover_art;
-use crate::{DeezerApp, deezer::Lyrics, state::LyricsStatus};
+use super::{player::icon_button, render_cover_art};
+use crate::{DeezerApp, PlayerView, deezer::Lyrics, state::LyricsStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -75,29 +75,50 @@ impl LyricsScroll {
 }
 
 impl DeezerApp {
-    pub(super) fn toggle_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.playback.snap.current_track.is_some() {
-            self.playback.lyrics.open = !self.playback.lyrics.open;
-            self.playback.lyrics.reading = false;
-            window.blur(cx);
-            self.sync_lyrics(cx);
+    pub(super) fn show_player_view(
+        &mut self,
+        view: PlayerView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if view != PlayerView::Library && self.playback.snap.current_track.is_none() {
+            return;
         }
+        self.playback.view = view;
+        self.playback.lyrics.reading = false;
+        window.blur(cx);
+        self.sync_lyrics(cx);
+        cx.notify();
     }
 
-    pub(crate) fn render_lyrics(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn toggle_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = if self.playback.view == PlayerView::Lyrics {
+            PlayerView::Cover
+        } else {
+            PlayerView::Lyrics
+        };
+        self.show_player_view(view, window, cx);
+    }
+
+    pub(crate) fn render_now_playing(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(track) = &self.playback.snap.current_track else {
             return div();
         };
         let width = f32::from(window.viewport_size().width);
         let height = f32::from(window.viewport_size().height) - super::PLAYER_HEIGHT;
-        let side = (width * 0.31).min(height * 0.59).min(510.);
+        let lyrics_open = self.playback.view == PlayerView::Lyrics;
+        let side = if lyrics_open {
+            (width * 0.32).min(height * 0.55).min(510.)
+        } else {
+            (height - 210.).clamp(170., 660.).min(width * 0.64)
+        };
         let margin = (width * 0.065).min(144.);
         let font = (width * 0.028).clamp(25., 48.);
         let cover = self.cover(&track.cover_id, cx);
-        let tint = if cx.theme().mode.is_dark() {
-            cx.theme().secondary
-        } else {
-            let color = cover.path.as_ref().and_then(|path| {
+        let tint = cover
+            .path
+            .as_ref()
+            .and_then(|path| {
                 self.image_cache.update(cx, |cache, cx| {
                     let image = cache
                         .load(&Resource::Path(path.as_path().into()), window, cx)?
@@ -108,14 +129,12 @@ impl DeezerApp {
                     });
                     Some(*tint.read(cx))
                 })
-            });
-            color.unwrap_or(cx.theme().secondary)
-        };
-        let theme = cx.theme();
-        let fg = theme.foreground;
-        let bg = theme.background;
+            })
+            .unwrap_or(cx.theme().primary);
+        let fg = cx.theme().foreground;
+        let bg = cx.theme().background;
         let state = &self.playback.lyrics;
-        let body = match &state.status {
+        let body = lyrics_open.then(|| match &state.status {
             LyricsStatus::Loading => h_flex()
                 .gap_3()
                 .child(Spinner::new())
@@ -139,79 +158,138 @@ impl DeezerApp {
                         })),
                 ),
             LyricsStatus::Ready(lyrics) => self.lyric_lines(lyrics, font, bg, window, cx),
-        };
-        h_flex()
+        });
+        let theme = cx.theme();
+        let fullscreen = window.is_fullscreen();
+        let toolbar = h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .px_5()
+            .h(px(60.))
+            .gap_2()
+            .child(
+                icon_button(
+                    "close-now-playing",
+                    IconName::ChevronDown,
+                    "Back to library (Esc)",
+                )
+                .on_click(
+                    cx.listener(|this, _, w, cx| this.show_player_view(PlayerView::Library, w, cx)),
+                ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Now playing"),
+            )
+            .child(div().flex_1())
+            .when(lyrics_open && state.reading, |row| {
+                row.child(
+                    Button::new("follow-lyrics")
+                        .secondary()
+                        .rounded_full()
+                        .label("Back to current line")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.playback.lyrics.reading = false;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                Button::new("lyrics")
+                    .ghost()
+                    .rounded_full()
+                    .icon(IconName::MicVocal)
+                    .label("Lyrics")
+                    .tooltip(super::shortcuts::shortcut_label("Lyrics (Ctrl+L)"))
+                    .when(lyrics_open, |b| {
+                        b.bg(theme.secondary).text_color(theme.primary)
+                    })
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_lyrics(w, cx))),
+            )
+            .child(
+                icon_button("open-mini", IconName::PictureInPicture2, "Mini player")
+                    .on_click(cx.listener(|this, _, w, cx| this.open_mini(w, cx))),
+            )
+            .child(
+                icon_button(
+                    "toggle-fullscreen",
+                    if fullscreen {
+                        IconName::Minimize2
+                    } else {
+                        IconName::Maximize2
+                    },
+                    if fullscreen {
+                        "Exit full screen"
+                    } else {
+                        "Full screen"
+                    },
+                )
+                .on_click(|_, w, _| w.toggle_fullscreen()),
+            );
+        v_flex()
             .relative()
             .size_full()
             .overflow_hidden()
-            .items_center()
             .bg(bg)
             .text_color(fg)
-            .px(px(margin))
-            .gap(px(margin))
             .child(div().absolute().inset_0().bg(linear_gradient(
-                90.,
-                linear_color_stop(tint.opacity(0.20), 0.),
-                linear_color_stop(tint.opacity(0.), 0.45),
+                if lyrics_open { 90. } else { 165. },
+                linear_color_stop(
+                    tint.opacity(if theme.mode.is_dark() { 0.32 } else { 0.22 }),
+                    0.,
+                ),
+                linear_color_stop(tint.opacity(0.), if lyrics_open { 0.50 } else { 1. }),
             )))
-            .child(
-                v_flex()
-                    .w(px(side))
-                    .flex_shrink_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .rounded(px(16.))
-                            .shadow_xl()
-                            .mb_4()
-                            .child(render_cover_art(cover, side, 16., cx)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px((side * 0.072).clamp(20., 32.)))
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(track.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px((side * 0.055).clamp(16., 24.)))
-                            .text_color(fg.opacity(0.8))
-                            .truncate()
-                            .child(track.artist.clone()),
-                    ),
-            )
-            .child(body)
+            .child(toolbar)
+            .when_some(self.playback.snap.error.clone(), |el, err| {
+                el.child(div().px_5().text_sm().child(err))
+            })
             .child(
                 h_flex()
-                    .absolute()
-                    .top_4()
-                    .right_4()
-                    .gap_2()
-                    .when(state.reading, |row| {
-                        row.child(
-                            Button::new("follow-lyrics")
-                                .secondary()
-                                .rounded_full()
-                                .label("Back to current line")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.playback.lyrics.reading = false;
-                                    cx.notify();
-                                })),
-                        )
-                    })
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .justify_center()
+                    .px(px(margin))
+                    .gap(px(margin))
                     .child(
-                        Button::new("close-lyrics")
-                            .ghost()
-                            .rounded_full()
-                            .icon(IconName::X)
-                            .tooltip("Close lyrics (Esc)")
-                            .accessibility_label("Close lyrics")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_lyrics(window, cx);
-                                cx.notify();
-                            })),
-                    ),
+                        v_flex()
+                            .w(px(if lyrics_open {
+                                side
+                            } else {
+                                (width - margin * 2.).min(760.)
+                            }))
+                            .when(!lyrics_open, |col| col.items_center().text_center())
+                            .pb_4()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .rounded(px(16.))
+                                    .shadow_xl()
+                                    .mb_4()
+                                    .child(render_cover_art(cover, side, 16., cx)),
+                            )
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .text_size(px((side * 0.072).clamp(20., 32.)))
+                                    .font_weight(FontWeight::BOLD)
+                                    .truncate()
+                                    .child(track.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .text_size(px((side * 0.055).clamp(16., 24.)))
+                                    .text_color(fg.opacity(0.8))
+                                    .truncate()
+                                    .child(track.artist.clone()),
+                            ),
+                    )
+                    .children(body),
             )
     }
 

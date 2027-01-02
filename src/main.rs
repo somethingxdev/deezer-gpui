@@ -30,7 +30,7 @@ use crate::platform::{CRED_URL, CredOp, GpuiCredBackend, process_credential_ops}
 use crate::queue::{FlowRefill, PlaybackQueue, PrevStep, Repeat};
 use crate::state::{
     AuthState, LibraryState, LyricsStatus, MAX_STREAM_REQUESTS, NavSection, PlayAction,
-    PlaybackState,
+    PlaybackState, PlayerView,
 };
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -51,7 +51,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
-actions!(reezer, [Quit, Hide, Minimize]);
+actions!(reezer, [Quit, Close, Hide, Minimize]);
 
 struct StreamRequest {
     play_id: u64,
@@ -179,6 +179,7 @@ pub(crate) struct DeezerApp {
     pub(crate) light_theme: bool,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) queue_open: bool,
+    mini_window: Option<AnyWindowHandle>,
     pub(crate) queue_scroll: UniformListScrollHandle,
     pub(crate) page_scroll: UniformListScrollHandle,
     pub(crate) arl_input: Entity<InputState>,
@@ -208,6 +209,7 @@ impl DeezerApp {
         let Some(done) = self.credentials.take() else {
             return;
         };
+        self.close_mini(cx);
         self.cred_tx.close_channel();
         let handle = window.window_handle();
         cx.spawn(async move |_, cx| {
@@ -272,18 +274,34 @@ impl DeezerApp {
             let handle = window.window_handle();
             let app = owner.clone();
             let cx: &mut App = cx;
-            cx.on_action(move |_: &Quit, cx| {
-                let _ = handle.update(cx, |_, window, cx| {
-                    let _ = app.update(cx, |app, cx| app.request_close(window, cx));
+            // GPUI borrows the active window until the keyboard action returns.
+            let close = move |target: AnyWindowHandle, cx: &mut App| {
+                let app = app.clone();
+                cx.defer(move |cx| {
+                    let _ = target.update(cx, |_, window, cx| {
+                        if target.window_id() == handle.window_id() {
+                            let _ = app.update(cx, |app, cx| app.request_close(window, cx));
+                        } else {
+                            window.remove_window();
+                        }
+                    });
                 });
+            };
+            let quit = close.clone();
+            cx.on_action(move |_: &Quit, cx| quit(handle, cx));
+            cx.on_action(move |_: &Close, cx| {
+                close(cx.active_window().unwrap_or(handle), cx);
             });
             cx.on_action(|_: &Hide, cx| cx.hide());
             cx.on_action(move |_: &Minimize, cx| {
-                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+                let active = cx.active_window().unwrap_or(handle);
+                cx.defer(move |cx| {
+                    let _ = active.update(cx, |_, window, _| window.minimize_window());
+                });
             });
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-w", Quit, None),
+                KeyBinding::new("cmd-w", Close, None),
                 KeyBinding::new("cmd-h", Hide, None),
                 KeyBinding::new("cmd-m", Minimize, None),
             ]);
@@ -295,7 +313,12 @@ impl DeezerApp {
                 ]),
                 Menu::new("Window").items([MenuItem::action("Minimize", Minimize)]),
             ]);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            cx.on_window_closed(move |cx, id| {
+                if id == handle.window_id() {
+                    cx.quit();
+                }
+            })
+            .detach();
         }
         window.on_window_should_close(cx, move |window, cx| {
             owner
@@ -545,6 +568,7 @@ impl DeezerApp {
             light_theme: prefs.light_theme,
             sidebar_collapsed: false,
             queue_open: false,
+            mini_window: None,
             queue_scroll: UniformListScrollHandle::new(),
             page_scroll: UniformListScrollHandle::new(),
             arl_input,
@@ -832,7 +856,7 @@ impl DeezerApp {
                         Err(()) => LyricsStatus::Failed,
                     };
                     self.sync_lyrics(cx);
-                    if self.playback.lyrics.open {
+                    if self.playback.view == PlayerView::Lyrics {
                         App::notify(cx, self.content.entity_id());
                     }
                 }
@@ -1025,15 +1049,18 @@ impl DeezerApp {
 
     fn sync_lyrics(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.playback.lyrics;
-        if !state.open {
+        if self.playback.view == PlayerView::Library {
             return;
         }
         let Some(track) = &self.playback.snap.current_track else {
-            state.open = false;
+            self.playback.view = PlayerView::Library;
             cx.notify();
             return;
         };
-        if state.begin_load(&track.id) {
+        if self.playback.view != PlayerView::Lyrics {
+            return;
+        }
+        if state.begin_load(self.playback.view, &track.id) {
             let id = track.id.clone();
             let epoch = self.playback.queue.auth_epoch();
             let client = self.client.clone();
@@ -1376,7 +1403,7 @@ impl DeezerApp {
     }
 
     pub(crate) fn navigate_to(&mut self, section: NavSection) {
-        self.playback.lyrics.open = false;
+        self.playback.view = PlayerView::Library;
         // The picker is a temporary view of Artists, not a series of history entries.
         if matches!(self.library.active_section, NavSection::PickArtists(..)) {
             self.navigation.cancel();
@@ -1765,6 +1792,7 @@ impl DeezerApp {
         self.page_scroll = UniformListScrollHandle::new();
         self.navigation.cancel();
         self.library_request.invalidate();
+        self.close_mini(cx);
         window.close_all_dialogs(cx);
         if self.queue_open {
             window.close_sheet(cx);
@@ -2121,6 +2149,7 @@ enum PaneKind {
     Sidebar,
     Content,
     Player,
+    Mini(AnyWindowHandle),
 }
 
 // Keep the existing event handlers on DeezerApp. Only the player is invalidated on progress ticks.
@@ -2156,11 +2185,12 @@ impl Render for Pane {
                 }
                 match self.kind {
                     PaneKind::Sidebar => app.render_sidebar(window, cx).into_any_element(),
-                    PaneKind::Content if app.playback.lyrics.open => {
-                        app.render_lyrics(window, cx).into_any_element()
+                    PaneKind::Content if app.playback.view != PlayerView::Library => {
+                        app.render_now_playing(window, cx).into_any_element()
                     }
                     PaneKind::Content => app.render_workspace(window, cx).into_any_element(),
                     PaneKind::Player => app.render_player_bar(window, cx).into_any_element(),
+                    PaneKind::Mini(main) => app.render_mini(main, window, cx).into_any_element(),
                 }
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -2178,7 +2208,7 @@ impl DeezerApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .overflow_hidden()
-            .children((!self.playback.lyrics.open).then(|| {
+            .children((self.playback.view == PlayerView::Library).then(|| {
                 self.sidebar.clone().cached(
                     StyleRefinement::default()
                         .w(px(self.sidebar_width(window)))

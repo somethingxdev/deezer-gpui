@@ -1,4 +1,4 @@
-use crate::{DeezerApp, NavSection};
+use crate::{DeezerApp, NavSection, PlayerView};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
@@ -68,9 +68,22 @@ impl DeezerApp {
                     Some("left") => this.play_prev(),
                     Some("right") => this.play_next(),
                     Some("l") => this.toggle_lyrics(window, cx),
+                    Some("p") => this.show_player_view(
+                        if this.playback.view == PlayerView::Library {
+                            PlayerView::Cover
+                        } else {
+                            PlayerView::Library
+                        },
+                        window,
+                        cx,
+                    ),
+                    Some("i") if this.playback.snap.current_track.is_some() => {
+                        this.open_mini(window, cx)
+                    }
                     Some("e") => this.show_equalizer(window, cx),
-                    Some("escape") if this.playback.lyrics.open => {
-                        this.playback.lyrics.open = false
+                    Some("escape") if window.is_fullscreen() => window.toggle_fullscreen(),
+                    Some("escape") if this.playback.view != PlayerView::Library => {
+                        this.playback.view = PlayerView::Library
                     }
                     Some("escape")
                         if matches!(this.library.active_section, NavSection::PickArtists(..)) =>
@@ -78,7 +91,7 @@ impl DeezerApp {
                         this.close_artist_picker();
                     }
                     Some("f") => {
-                        this.playback.lyrics.open = false;
+                        this.playback.view = PlayerView::Library;
                         if matches!(this.library.active_section, NavSection::PickArtists(..)) {
                             cx.focus_view(&this.artist_input, window);
                         } else {
@@ -102,6 +115,8 @@ impl DeezerApp {
             ("Play / Pause", "Space"),
             ("Previous / Next track", "Ctrl+← / Ctrl+→"),
             ("Search", "Ctrl+F"),
+            ("Now playing", "Ctrl+P"),
+            ("Mini player", "Ctrl+I"),
             ("Lyrics", "Ctrl+L"),
             ("Equalizer", "Ctrl+E"),
             ("Mute / Unmute", "Ctrl+M"),

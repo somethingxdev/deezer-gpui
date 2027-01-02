@@ -14,7 +14,8 @@ I built Reezer in Rust with a native [GPUI](https://www.gpui.rs/) interface. You
 - **Manage your library.** Search tracks, artists, albums and playlists. Changes to Favorites sync with Deezer. Reordering the local queue leaves the original playlist untouched.
 - **Listen across sessions.** Queue a track to play next, shuffle without losing the current track, and restore your queue and playback position on the next launch.
 - **Fine-tune the sound.** Play MP3 or FLAC when available. Adjust ten EQ bands, compare A/B profiles and use automatic headroom to reduce the risk of clipping.
-- **Follow the lyrics.** When Deezer provides timed lyrics, click a line to jump to that point in the song.
+- **Now Playing.** Click the cover in the bottom bar to enlarge it. Open **Lyrics** to follow the song, or go full screen. Click a timed line to jump to it.
+- **Mini player.** Open a compact window from the player’s `…` menu. Both windows control the same queue. Closing the mini player keeps the music playing.
 - **Use desktop controls.** Reezer supports media keys through MPRIS on Linux and System Media Transport Controls on Windows.
 
 ## Deezer accounts and access
@@ -81,7 +82,10 @@ Preferences, cached artwork, library pages, logs and any saved queue remain on y
 | Space | Play, pause or retry after a playback error |
 | Ctrl+← / Ctrl+→ | Previous or next track. After four seconds, Ctrl+← restarts the current track. |
 | Ctrl+F | Focus search, then press Enter to search |
-| Ctrl+L / Esc | Toggle lyrics / return to the library |
+| Ctrl+P | Switch between Now Playing and the library |
+| Ctrl+I | Open or focus the mini player |
+| Ctrl+L | Show lyrics or switch back to the cover |
+| Esc | Exit full screen, then press again to return to the library |
 | Ctrl+E | Open the equalizer |
 | Ctrl+M | Mute or restore volume |
 | Ctrl+S | Toggle shuffle |
@@ -89,20 +93,20 @@ Preferences, cached artwork, library pages, logs and any saved queue remain on y
 
 On macOS, use **⌘** instead of Ctrl, except for **Ctrl+M** (mute). **⌘M** minimizes the window, **⌘H** hides Reezer and **⌘Q** quits.
 
-Shortcuts apply while the player has focus, except when typing or using a menu.
+These shortcuts apply in the main window, except when typing or using a menu. In the mini player, use Space to play or pause, ← / → to change tracks and Esc to return to the main window. Drag the cover or title to move the window. Click the progress bar to seek.
 
 <details>
 <summary>Playback tips</summary>
 
 - **Queue:** open a track’s `…` menu. **Play next** puts it after the current song. **Add to queue** puts it last, even with shuffle on. Adding to an empty queue leaves playback paused.
-- **Now playing:** the queue slides over the page. Press Esc to close it. Moving bars mark the playing track in the queue and track lists.
+- **Player controls:** open `…` on the right of the bottom bar for shuffle, repeat, EQ and quality. The queue opens over the page. Press Esc to close it. Moving bars mark the current track.
 - **Playlists:** click `+` beside the current song or choose **Add to playlist…** from `…`. Search your playlists and shared collaborative playlists, or create a private one with the song. Reezer checks for duplicates and reads the playlist back from Deezer after saving.
 - **Editing:** use the pencil to rename your playlist. In the track menu, confirm removal or move a track up or down. Clear the filter to reorder. If a song ID appears more than once, Reezer blocks removal to protect the other copies.
 - **Navigation:** Back and Forward restore the filter, scroll position and search results. Signing out clears this history.
 - **Network interruptions:** Reezer retries temporary failures and can resume a partial download when the server supports byte ranges and the length is known.
 - **Track links:** use `…` to open the artist or album, or choose **Copy Deezer link** to share the song.
 - **Restoring playback:** the queue opens paused after a restart. You can disable queue restoration in settings. Volume, quality and EQ profiles are saved separately for each account.
-- **Quality:** the format indicator shows your preference before playback and the actual stream format once loaded. A quality change applies to the next stream request, so a preloaded track may keep the previous format.
+- **Quality:** the player menu and Now Playing show the loaded stream format and output sample rate. **Prefer FLAC** applies to the next stream request, so a preloaded track may keep the previous format.
 - **Equalizer:** click a frequency to adjust its center and bandwidth. A higher Q narrows the band. Turn off **Auto headroom** to adjust **Preamp** manually. Use **Copy A to B** to compare a new setting with the original.
 - **Lyrics:** scrolling pauses automatic tracking. Choose **Back to current line** to resume. Reezer requests lyrics when you open the view and does not save them to disk.
 
