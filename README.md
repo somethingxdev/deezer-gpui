@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [Русский](README.ru.md)
 
-**Reezer is an independent, open-source desktop player for Deezer on Linux and Windows.** Sign in with your Deezer account to listen to Flow, browse your library and pick up an album where you left off.
+**Reezer is an independent, open-source desktop player for Deezer on Linux, Windows and macOS (Apple Silicon beta).** Sign in with your Deezer account to listen to Flow, browse your library and pick up an album where you left off.
 
 I built Reezer in Rust with a native [GPUI](https://www.gpui.rs/) interface. You can listen to a live album without gaps between tracks, compare two EQ settings as you listen, and control playback from your desktop.
 
@@ -29,7 +29,7 @@ For transparency, Reezer uses public and undocumented Deezer web endpoints. It d
 
 ## Install
 
-Choose the **x86-64** archive for your system from [GitHub Releases](https://github.com/somethingxdev/Reezer/releases). If a build is unavailable, you can [build from source](#build-from-source).
+Choose your build from [GitHub Releases](https://github.com/somethingxdev/Reezer/releases). Linux and Windows builds target x86-64. The macOS beta targets Apple Silicon. If a build is unavailable, you can [build from source](#build-from-source).
 
 ### Linux
 
@@ -41,11 +41,17 @@ tar -xzf Reezer-linux-x86_64.tar.gz
 ./reezer
 ```
 
+Starting with v0.2.0, run `sh install.sh` from the extracted archive to add Reezer to your application menu with its own icon. This installs or updates `~/.local/bin/reezer` and the launcher for your user only. Restart Reezer from the menu. Running `./reezer` directly also works, but the desktop may show a generic icon without the launcher.
+
 Reezer runs on Wayland and X11. To remember your sign-in, unlock your desktop keyring, such as GNOME Keyring. Media keys require a session D-Bus.
 
 ### Windows
 
 On Windows 10 or 11, extract `Reezer-windows-x86_64.zip` and run `reezer.exe`. The sign-in window requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+### macOS (Apple Silicon beta)
+
+Open `Reezer-macos-arm64.dmg` and drag **Reezer** to **Applications**. This build is for Macs with an M-series chip. It is ad-hoc signed, without an Apple Developer ID or notarization. Gatekeeper may block the first launch. Review [Apple’s guidance on opening apps](https://support.apple.com/en-us/102445) before proceeding.
 
 <details>
 <summary>Verify a download</summary>
@@ -66,6 +72,7 @@ Preferences, cached artwork, library pages, logs and any saved queue remain on y
 
 - Linux: `$XDG_DATA_HOME/deezer-gpui` (usually `~/.local/share/deezer-gpui`)
 - Windows: `%LOCALAPPDATA%\deezer-gpui`
+- macOS: `~/Library/Application Support/deezer-gpui`
 
 ## Keyboard shortcuts
 
@@ -79,6 +86,8 @@ Preferences, cached artwork, library pages, logs and any saved queue remain on y
 | Ctrl+M | Mute or restore volume |
 | Ctrl+S | Toggle shuffle |
 | Ctrl+R | Cycle through repeat off, queue and track |
+
+On macOS, use **⌘** instead of Ctrl, except for **Ctrl+M** (mute). **⌘M** minimizes the window, **⌘H** hides Reezer and **⌘Q** quits.
 
 Shortcuts apply while the player has focus, except when typing or using a menu.
 
@@ -107,14 +116,16 @@ sudo apt install build-essential pkg-config cmake libasound2-dev libdbus-1-dev \
 
 **Windows 10/11 x64:** install Visual Studio Build Tools with **Desktop development with C++**, the Windows SDK and WebView2. Use the MSVC Rust toolchain.
 
-From the repository root on either platform:
+**macOS (Apple Silicon):** install Xcode with the Metal toolchain. Run `export MACOSX_DEPLOYMENT_TARGET=12.0` before building.
+
+From the repository root:
 
 ```sh
 rustup toolchain install
 cargo build --release --locked
 ```
 
-Run `target/release/reezer` on Linux or `target\release\reezer.exe` on Windows.
+Run `target/release/reezer` on Linux or macOS, or `target\release\reezer.exe` on Windows. On macOS, run `bash packaging/macos/package.sh` to create the disk image.
 
 <details>
 <summary>Run checks without a Deezer account</summary>

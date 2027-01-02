@@ -4,7 +4,7 @@
 
 [Скачать](https://github.com/somethingxdev/Reezer/releases) · [Собрать из исходников](#сборка-из-исходников) · [Сообщить об ошибке](https://github.com/somethingxdev/Reezer/issues) · [English](README.md)
 
-**Reezer — независимый плеер с открытым исходным кодом для прослушивания Deezer на Linux и Windows.** Войдите в свой аккаунт Deezer, чтобы слушать Flow, открывать любимые плейлисты и продолжать альбом с того места, где остановились.
+**Reezer — независимый плеер с открытым исходным кодом для прослушивания Deezer на Linux, Windows и macOS (бета для Apple Silicon).** Войдите в свой аккаунт Deezer, чтобы слушать Flow, открывать любимые плейлисты и продолжать альбом с того места, где остановились.
 
 Я написал Reezer на Rust, а для нативного интерфейса использовал [GPUI](https://www.gpui.rs/). В плеере можно слушать концертные альбомы без пауз между треками, сравнивать настройки эквалайзера на слух и управлять музыкой с клавиатуры.
 
@@ -29,7 +29,7 @@ Reezer использует как публичные, так и недокум�
 
 ## Установка
 
-Скачайте архив для своей системы со [страницы релизов](https://github.com/somethingxdev/Reezer/releases). Готовые сборки рассчитаны на **x86-64**. Если подходящей сборки нет, можно [собрать плеер из исходников](#сборка-из-исходников).
+Выберите сборку на [странице релизов](https://github.com/somethingxdev/Reezer/releases). Версии для Linux и Windows рассчитаны на x86-64, бета для macOS — на Apple Silicon. Если подходящей сборки нет, можно [собрать плеер из исходников](#сборка-из-исходников).
 
 ### Linux
 
@@ -41,11 +41,17 @@ tar -xzf Reezer-linux-x86_64.tar.gz
 ./reezer
 ```
 
+Начиная с v0.2.0, выполните `sh install.sh` в папке с распакованным архивом, чтобы добавить Reezer в меню приложений с фирменной иконкой. Скрипт установит или обновит `~/.local/bin/reezer` и ярлык для текущего пользователя. Перезапустите плеер из меню. Можно запускать и напрямую через `./reezer`, но без ярлыка система может показывать стандартную иконку.
+
 Плеер работает в Wayland и X11. Для сохранения входа разблокируйте системное хранилище секретов, например GNOME Keyring. Для медиаклавиш нужен сеансовый D-Bus.
 
 ### Windows
 
 В Windows 10 или 11 распакуйте `Reezer-windows-x86_64.zip` и запустите `reezer.exe`. Для окна входа нужен [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+### macOS (бета для Apple Silicon)
+
+Откройте `Reezer-macos-arm64.dmg` и перетащите **Reezer** в папку **«Программы»**. Сборка предназначена для Mac с чипом серии M. Приложение подписано локально, без сертификата Apple Developer ID и нотарификации Apple. При первом запуске Gatekeeper может заблокировать приложение. Ознакомьтесь с [рекомендациями Apple](https://support.apple.com/ru-ru/102445).
 
 <details>
 <summary>Как проверить архив</summary>
@@ -66,6 +72,7 @@ tar -xzf Reezer-linux-x86_64.tar.gz
 
 - Linux: `$XDG_DATA_HOME/deezer-gpui` (обычно `~/.local/share/deezer-gpui`)
 - Windows: `%LOCALAPPDATA%\deezer-gpui`
+- macOS: `~/Library/Application Support/deezer-gpui`
 
 ## Горячие клавиши
 
@@ -79,6 +86,8 @@ tar -xzf Reezer-linux-x86_64.tar.gz
 | Ctrl+M | Выключить звук или вернуть прежнюю громкость |
 | Ctrl+S | Перемешать очередь или восстановить порядок |
 | Ctrl+R | Переключить повтор: выключен → вся очередь → один трек |
+
+На macOS вместо Ctrl используйте **⌘**. Исключение — **Ctrl+M** для отключения звука. **⌘M** сворачивает окно, **⌘H** скрывает Reezer, **⌘Q** завершает работу плеера.
 
 Сочетания действуют в активном окне плеера, кроме ввода текста и работы с меню.
 
@@ -107,14 +116,16 @@ sudo apt install build-essential pkg-config cmake libasound2-dev libdbus-1-dev \
 
 **Windows 10/11 x64:** установите Visual Studio Build Tools с компонентом «Разработка классических приложений на C++», Windows SDK и WebView2. Используйте Rust MSVC.
 
-В корневом каталоге проекта на обеих системах выполните:
+**macOS (Apple Silicon):** установите Xcode с инструментами Metal. Перед сборкой выполните `export MACOSX_DEPLOYMENT_TARGET=12.0`.
+
+В корневом каталоге проекта выполните:
 
 ```sh
 rustup toolchain install
 cargo build --release --locked
 ```
 
-Запустите `target/release/reezer` в Linux или `target\release\reezer.exe` в Windows.
+Запустите `target/release/reezer` в Linux или macOS, `target\release\reezer.exe` в Windows. Чтобы создать образ диска на macOS, выполните `bash packaging/macos/package.sh`.
 
 <details>
 <summary>Проверки без аккаунта Deezer</summary>
