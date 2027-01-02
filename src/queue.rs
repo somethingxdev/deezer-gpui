@@ -237,6 +237,19 @@ impl PlaybackQueue {
         None
     }
 
+    /// Append to both the source list and the shuffled order, selecting only in an empty queue.
+    pub fn append(&mut self, track: Track) -> Option<(u64, Track)> {
+        let index = self.len();
+        Arc::make_mut(&mut self.tracks).push(track);
+        if let Some(order) = &mut self.order {
+            order.push(index);
+        }
+        if self.position.is_none() {
+            return self.select_position(0);
+        }
+        None
+    }
+
     pub fn swap(&mut self, a: usize, b: usize) {
         if a >= self.len() || b >= self.len() || a == b {
             return;
@@ -445,6 +458,38 @@ mod tests {
         assert!(q.is_current_play(id));
         assert_eq!(q.peek_next().unwrap().id, "B");
         assert_eq!(q.order(), Some([0, 1].as_slice()));
+    }
+
+    #[test]
+    fn append_preserves_order_duplicates_and_pending_playback() {
+        for shuffled in [false, true] {
+            let tracks = sample_list(&["A", "B", "C"]);
+            let mut q = PlaybackQueue::new();
+            let (id, _) = q.select_from(&tracks, 1).unwrap();
+            if shuffled {
+                q.restore_order(vec![2, 1, 0]);
+            }
+            let (_, next, track) = q.prepare_preload_next().unwrap();
+            assert!(q.append(sample_track("B")).is_none());
+            assert_eq!(tracks.len(), 3);
+            assert_eq!(q.position(), Some(1));
+            assert_eq!(q.source_index(3), Some(3));
+            assert!(q.commit_gapless_advance(id, next, &track));
+            assert_eq!(q.next_track().unwrap().1.id, "B");
+            assert_eq!(q.current_source_index(), Some(3));
+        }
+    }
+
+    #[test]
+    fn append_selects_only_the_first_track_and_keeps_repeat_one() {
+        let mut q = PlaybackQueue::new();
+        q.toggle_shuffle();
+        q.repeat = Repeat::One;
+        let (id, first) = q.append(sample_track("A")).unwrap();
+        assert!(q.append(sample_track("B")).is_none());
+        assert_eq!(q.order(), Some([0, 1].as_slice()));
+        assert!(q.is_current_play(id));
+        assert_eq!(q.peek_next(), Some(&first));
     }
 
     #[test]

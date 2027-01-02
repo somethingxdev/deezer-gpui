@@ -687,7 +687,7 @@ impl DeezerApp {
             .when(cols.show_popularity, |row| {
                 row.child(popularity_bars(track.rank, cx))
             })
-            .child(self.track_actions(&self.library.tracks, ix, None, cx))
+            .child(self.track_actions(track.clone(), None, cx))
     }
 }
 

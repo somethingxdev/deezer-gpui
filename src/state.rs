@@ -298,6 +298,16 @@ impl PlaybackState {
         epoch
     }
 
+    pub(crate) fn select_paused(&mut self, play_id: u64, track: Track) {
+        self.restored = true;
+        self.snap = PlaybackSnapshot {
+            play_id,
+            duration_secs: track.duration_secs as f32,
+            current_track: Some(Arc::new(track)),
+            ..Default::default()
+        };
+    }
+
     pub(crate) fn should_preload_next(&self, snap: &PlaybackSnapshot, resolving: usize) -> bool {
         snap.is_playing
             && !snap.is_loading
@@ -452,6 +462,19 @@ mod tests {
         // Seek on a queued gapless boundary increments boundary_cancels -> allows re-preloading Track 2.
         snap.boundary_cancels = 1;
         assert!(pb.should_preload_next(&snap, 0));
+    }
+
+    #[test]
+    fn first_queued_track_waits_for_play() {
+        let mut pb = PlaybackState::new();
+        let track = parse_gw_track(&json!({"SNG_ID": 1, "DURATION": 180})).unwrap();
+        let (id, first) = pb.queue.append(track.clone()).unwrap();
+        pb.select_paused(id, first);
+        assert_eq!(pb.snap.current_track.as_deref(), Some(&track));
+        assert_eq!(pb.snap.duration_secs, 180.);
+        assert!(!pb.snap.is_playing && !pb.snap.is_loading);
+        assert!(matches!(pb.decide_play_action(true),
+            PlayAction::Retry { track: selected, seek_secs: 0., .. } if *selected == track));
     }
 
     #[test]

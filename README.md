@@ -2,7 +2,7 @@
 
 # Reezer
 
-[Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [Русский](README.ru.md)
+[Releases](https://github.com/somethingxdev/Reezer/releases) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md) · [Report an issue](https://github.com/somethingxdev/Reezer/issues) · [Русский](README.ru.md)
 
 **Reezer is an independent, open-source desktop player for Deezer on Linux, Windows and macOS (Apple Silicon beta).** Sign in with your Deezer account to listen to Flow, browse your library and pick up an album where you left off.
 
@@ -94,7 +94,9 @@ Shortcuts apply while the player has focus, except when typing or using a menu.
 <details>
 <summary>Playback tips</summary>
 
-- **Queue:** choose **Play next** from a track’s `…` menu. The queue opens paused after a restart. You can disable queue restoration in settings. Volume, quality and EQ profiles are saved separately for each account.
+- **Queue:** open a track’s `…` menu. **Play next** puts it after the current song. **Add to queue** puts it last, even with shuffle on. Adding to an empty queue leaves playback paused.
+- **Track links:** use `…` to open the artist or album, or choose **Copy Deezer link** to share the song.
+- **Restoring playback:** the queue opens paused after a restart. You can disable queue restoration in settings. Volume, quality and EQ profiles are saved separately for each account.
 - **Quality:** the format indicator shows your preference before playback and the actual stream format once loaded. A quality change applies to the next stream request, so a preloaded track may keep the previous format.
 - **Equalizer:** click a frequency to adjust its center and bandwidth. A higher Q narrows the band. Turn off **Auto headroom** to adjust **Preamp** manually. Use **Copy A to B** to compare a new setting with the original.
 - **Lyrics:** scrolling pauses automatic tracking. Choose **Back to current line** to resume. Reezer requests lyrics when you open the view and does not save them to disk.

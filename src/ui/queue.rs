@@ -3,7 +3,7 @@ use crate::queue::{PlaybackQueue, Repeat};
 use crate::{DeezerApp, NavSection, PlaybackSnapshot, Track};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -100,7 +100,11 @@ impl DeezerApp {
                                             .text_color(muted)
                                             .child(format_mm_ss(track.duration_secs)),
                                     )
-                                    .child(this.track_actions(tracks, source, Some(index), cx)),
+                                    .child(this.track_actions(
+                                        track.clone(),
+                                        Some((index, source)),
+                                        cx,
+                                    )),
                             )
                         })
                         .collect()
@@ -220,6 +224,15 @@ impl DeezerApp {
         }
     }
 
+    fn add_to_queue(&mut self, track: Track) {
+        self.cancel_flow_start();
+        if let Some((id, track)) = self.edit_queue(|q| q.append(track)) {
+            self.ensure_cover_for_track(&track);
+            self.playback.select_paused(id, track);
+            self.sync_media_controls();
+        }
+    }
+
     fn remove_queued(&mut self, position: usize) {
         let was_current = self.playback.queue.position() == Some(position);
         let replacement = self.edit_queue(|q| q.remove(position));
@@ -238,13 +251,7 @@ impl DeezerApp {
                 self.dispatch_play(id, track);
             } else {
                 self.audio.stop();
-                self.playback.restored = true;
-                self.playback.snap = PlaybackSnapshot {
-                    play_id: id,
-                    duration_secs: track.duration_secs as f32,
-                    current_track: Some(Arc::new(track)),
-                    ..Default::default()
-                };
+                self.playback.select_paused(id, track);
             }
         } else {
             self.playback.active_flow_mood_id = None;
@@ -258,17 +265,17 @@ impl DeezerApp {
 
     pub(super) fn track_actions(
         &self,
-        tracks: &Arc<Vec<Track>>,
-        source: usize,
-        queued: Option<usize>,
+        track: Track,
+        queued: Option<(usize, usize)>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let owner = cx.weak_entity();
-        let track_clone = tracks[source].clone();
-        let is_liked = self.is_track_liked(&track_clone.id);
-        let track_id = track_clone.id.parse::<u64>().ok();
-        let library = queued.is_none().then(|| tracks.clone());
-        let list = queued.map(|i| (i, Arc::downgrade(tracks), tracks.len()));
+        let is_liked = self.is_track_liked(&track.id);
+        let track_id = track.id.parse::<u64>().ok().filter(|&id| id > 0);
+        let list = queued.map(|(i, source)| {
+            let tracks = self.playback.queue.tracks();
+            (i, source, Arc::downgrade(tracks), tracks.len())
+        });
         Button::new("track-actions")
             .ghost()
             .small()
@@ -276,9 +283,9 @@ impl DeezerApp {
             .accessibility_label("Track actions")
             .tooltip("Track actions")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                if !track_clone.id.is_empty() && track_clone.id != "0" {
+                if !track.id.is_empty() && track.id != "0" {
                     let owner = owner.clone();
-                    let tr = track_clone.clone();
+                    let tr = track.clone();
                     menu = menu.item(
                         PopupMenuItem::new(if is_liked {
                             "Remove from favorites"
@@ -292,17 +299,8 @@ impl DeezerApp {
                         }),
                     );
                 }
-                if let Some(tracks) = library.clone() {
-                    let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new("Play next").on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |this, cx| {
-                            this.play_after_current(tracks[source].clone());
-                            cx.notify();
-                        });
-                    }));
-                }
-                if let Some((i, tracks, len)) = &list {
-                    let i = *i;
+                if let Some((i, source, tracks, len)) = &list {
+                    let (i, source) = (*i, *source);
                     for (label, to) in [
                         ("Move up", Some(i.saturating_sub(1))),
                         ("Move down", Some((i + 1).min(len - 1))),
@@ -327,23 +325,60 @@ impl DeezerApp {
                                 },
                             ));
                     }
+                } else {
+                    for (label, next) in [("Play next", true), ("Add to queue", false)] {
+                        let owner = owner.clone();
+                        let track = track.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if next {
+                                        this.play_after_current(track.clone());
+                                    } else {
+                                        this.add_to_queue(track.clone());
+                                        window.push_notification("Added to queue", cx);
+                                    }
+                                    cx.notify();
+                                });
+                            }));
+                    }
+                }
+                let artist = track
+                    .artist_id
+                    .map(|id| NavSection::Artist(id, track.artist.to_string()));
+                let album = track.album_id.map(|id| {
+                    NavSection::Album(id, track.album.to_string(), track.cover_id.clone())
+                });
+                if artist.is_some() || album.is_some() {
+                    menu = menu.separator();
+                }
+                for (label, section) in [("Go to artist", artist), ("Go to album", album)] {
+                    if let Some(section) = section {
+                        let owner = owner.clone();
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.navigate_to(section.clone());
+                                cx.notify();
+                            });
+                        }));
+                    }
                 }
                 menu.when_some(track_id, |menu, id| {
                     let owner = owner.clone();
-                    let source_list = library
-                        .as_ref()
-                        .map(Arc::downgrade)
-                        .or_else(|| list.as_ref().map(|(_, weak, _)| weak.clone()));
+                    let track = track.clone();
                     menu.separator()
+                        .item(PopupMenuItem::new("Copy Deezer link").on_click(
+                            move |_, window, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                                    "https://www.deezer.com/track/{id}"
+                                )));
+                                window.push_notification("Deezer link copied", cx);
+                            },
+                        ))
                         .item(
                             PopupMenuItem::new("About track").on_click(move |_, window, cx| {
-                                let Some(tracks) =
-                                    source_list.as_ref().and_then(|weak| weak.upgrade())
-                                else {
-                                    return;
-                                };
                                 let _ = owner.update(cx, |this, cx| {
-                                    this.show_track(id, &tracks[source], window, cx);
+                                    this.show_track(id, &track, window, cx);
                                 });
                             }),
                         )

@@ -736,7 +736,7 @@ impl DeezerApp {
                     .current_track
                     .as_ref()
                     .is_some_and(|t| t.id == track.id),
-                Some(self.track_actions(&Arc::new(vec![track]), 0, None, cx)),
+                Some(self.track_actions(track, None, cx)),
                 None,
             ),
             other => (false, None, Some(other)),
